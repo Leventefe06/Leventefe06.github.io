@@ -20,6 +20,12 @@ const PROFIL = {
 //   kodlar/<klasor>/kod/index.html -> "Kodu gör" sayfası (başka bir klasörden kopyala, değiştirme)
 const KODLAR = [
   {
+    klasor: 'papatya',
+    baslik: 'Papatya',
+    aciklama: '',
+    tarih: '2026-11-28',
+  },
+  {
     klasor: 'ogretmenler-sitesi',
     baslik: 'Öğretmenler Günü',
     aciklama: '',
