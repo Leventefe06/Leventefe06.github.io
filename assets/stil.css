@@ -121,6 +121,13 @@ a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 1
 .alt-ig:hover { color: var(--yazi); }
 .alt p { margin: 8px 0 0; }
 .noscript { text-align: center; color: var(--soluk); }
+.uyari {
+  position: fixed; z-index: 20; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); width: min(460px, calc(100% - 40px)); margin: 0; padding: 12px 14px;
+  background: #141414; color: var(--yazi); border: 1px solid var(--cizgi-guclu); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55); font-size: 13px; line-height: 1.45; text-align: center;
+  pointer-events: none;
+}
 
 @media (min-width: 720px) {
   .sayfa { max-width: 520px; padding-top: 96px; padding-bottom: 64px; }

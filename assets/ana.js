@@ -67,6 +67,49 @@
     '</li>';
   }).join('');
 
+  const uygulama = /Instagram|FBAN|FBAV|FB_IAB|FBIOS|Line\/|musical_ly|TikTok|BytedanceWebview|Snapchat/i;
+  let uyariZaman;
+  function uyariGoster() {
+    let kutu = $('uyari');
+    if (!kutu) {
+      kutu = document.createElement('p');
+      kutu.id = 'uyari';
+      kutu.className = 'uyari';
+      kutu.setAttribute('role', 'status');
+      document.body.appendChild(kutu);
+    }
+    kutu.textContent = "Instagram içinden indirilemiyor. Sağ üstteki ⋯ menüsünden tarayıcıda aç ya da Kodu gör'den kopyala.";
+    kutu.hidden = false;
+    clearTimeout(uyariZaman);
+    uyariZaman = setTimeout(() => { kutu.hidden = true; }, 4000);
+  }
+
+  $('kodlar').addEventListener('click', e => {
+    const a = e.target.closest('a.eylem[download]');
+    if (!a) return;
+    e.preventDefault();
+    if (uygulama.test(navigator.userAgent || '')) {
+      uyariGoster();
+      return;
+    }
+    const adres = a.href;
+    const ad = a.getAttribute('download') || 'kod.html';
+    fetch(adres)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(blob => {
+        const dosya = new Blob([blob], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(dosya);
+        const gecici = document.createElement('a');
+        gecici.href = url;
+        gecici.download = ad;
+        document.body.appendChild(gecici);
+        gecici.click();
+        gecici.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      })
+      .catch(() => { location.href = adres; });
+  });
+
   // Linkler (adresi boş ya da '#' olanlar gizli)
   const linkler = LINKLER.filter(l => l.adres && l.adres !== '#');
   $('linkler').innerHTML = linkler.map(l => {
