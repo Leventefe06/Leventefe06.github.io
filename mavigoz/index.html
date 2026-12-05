@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>in your eyes</title>
+<style>
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+html, body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  background: #020204;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html {
+  position: fixed;
+  inset: 0;
+}
+body {
+  cursor: pointer;
+}
+body.running, body.record {
+  cursor: none;
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#hint {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font: 400 15px Inter, "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: 0.3em;
+  color: rgba(220, 230, 245, 0.26);
+  pointer-events: none;
+}
+body.running #hint, body.record #hint {
+  display: none;
+}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hint">dokun</div>
+<script>
+const DURATION = 14.5;
+const APPEAR_FROM = 0.2;
+const APPEAR_TO = 1.3;
+const OPEN_FROM = 0.3;
+const OPEN_TO = 1.7;
+const ZOOM_KEYS = [[0, 0], [2.7, 0], [4.7, 0.38], [6.7, 0.69], [8.2, 1.1], [9.2, 1.59], [9.9, 1.93], [10.7, 2.4], [11.7, 2.7], [14.5, 2.95]];
+const ZOOM_END = 2.95;
+const SPACE_FROM = 5.8;
+const SPACE_TO = 8.2;
+const PLANET_FROM = 7.8;
+const PLANET_TO = 9.4;
+const EYE_FADE_FROM = 11.8;
+const EYE_FADE_TO = 13.6;
+
+const CHARSET = ".:'`-;|/\\(){}[]!lirjftxuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@";
+const FONT = "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', Menlo, monospace";
+const BACKGROUND = "#020204";
+
+const IRIS_PIXELS = 0.15;
+const PUPIL_RADIUS = 0.34;
+const EYE_CENTER_X = 1.3;
+const EYE_HALF_WIDTH = 5;
+const EYE_LINE = 0.04;
+const UPPER_LID = 0.97;
+const LOWER_LID = 1.04;
+
+const SKIN = { dark: [56, 26, 14], mid: [150, 80, 42], light: [214, 142, 90] };
+const SCLERA = { dark: [120, 104, 98], light: [244, 236, 226], corner: [212, 126, 120] };
+const PLANET = { dark: [84, 10, 36], mid: [208, 54, 94], light: [255, 196, 208] };
+const IRIS = { dark: [8, 22, 74], mid: [52, 134, 252], light: [150, 214, 255] };
+const IRIS_RIM = [190, 232, 255];
+
+
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d", { alpha: false });
+const glowSmall = document.createElement("canvas");
+const glowTiny = document.createElement("canvas");
+const colorCache = new Map();
+
+const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
+const easeInOut = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const bump = (x, center, spread) => Math.exp(-Math.pow((x - center) / spread, 2));
+
+function hash(x, y) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise(x, y) {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const xf = x - x0;
+  const yf = y - y0;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const n00 = hash(x0, y0);
+  const n10 = hash(x0 + 1, y0);
+  const n01 = hash(x0, y0 + 1);
+  const n11 = hash(x0 + 1, y0 + 1);
+  return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v);
+}
+
+function createRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function ramp3(colors, brightness, split = 0.5) {
+  return brightness < split
+    ? mix(colors.dark, colors.mid, brightness / split)
+    : mix(colors.mid, colors.light, (brightness - split) / (1 - split));
+}
+
+let width = 1920;
+let height = 1080;
+let scale = 1;
+let cellWidth = 11;
+let cellHeight = 24;
+let columns = 100;
+let rows = 40;
+let offsetX = 0;
+let offsetY = 0;
+let barHeight = 40;
+let occupied = new Uint8Array(1);
+let startedAt = null;
+let stars = [];
+
+function toRgba(r, g, b, alpha) {
+  const key = (Math.round(r / 6) * 6 << 24) + (Math.round(g / 6) * 6 << 16) + (Math.round(b / 6) * 6 << 8) + Math.round(alpha * 16);
+  let value = colorCache.get(key);
+  if (!value) {
+    const red = Math.min(255, Math.round(r / 6) * 6);
+    const green = Math.min(255, Math.round(g / 6) * 6);
+    const blue = Math.min(255, Math.round(b / 6) * 6);
+    const a = Math.round(alpha * 16) / 16;
+    value = "rgba(" + red + "," + green + "," + blue + "," + a + ")";
+    colorCache.set(key, value);
+  }
+  return value;
+}
+
+function stamp(col, row, glyph, r, g, b, alpha) {
+  if (col < 0 || row < 0 || col >= columns || row >= rows || alpha < 0.04) return;
+  if (occupied[row * columns + col]) return;
+  ctx.fillStyle = toRgba(r, g, b, alpha);
+  ctx.fillText(glyph, offsetX + col * cellWidth, offsetY + row * cellHeight);
+}
+
+function drawStars(t, amount) {
+  if (amount <= 0) return;
+  for (const star of stars) {
+    const alpha = amount * star.base * (0.55 + 0.45 * Math.sin(t * star.speed + star.phase));
+    if (alpha < 0.05) continue;
+    stamp(star.col, star.row, star.glyph, star.tint[0], star.tint[1], star.tint[2], alpha);
+    if (star.arm === 0 || alpha < 0.35) continue;
+    for (let k = 1; k <= star.arm; k++) {
+      const fade = alpha * (1 - k / (star.arm + 1));
+      stamp(star.col, star.row - k, "|", star.tint[0], star.tint[1], star.tint[2], fade);
+      stamp(star.col, star.row + k, "|", star.tint[0], star.tint[1], star.tint[2], fade);
+    }
+    for (let k = 1; k <= star.arm + 1; k++) {
+      const fade = alpha * 0.8 * (1 - k / (star.arm + 3));
+      stamp(star.col - k, star.row, "-", star.tint[0], star.tint[1], star.tint[2], fade);
+      stamp(star.col + k, star.row, "-", star.tint[0], star.tint[1], star.tint[2], fade);
+    }
+  }
+}
+
+function buildStars() {
+  const random = createRng(11);
+  stars = [];
+  for (let i = 0; i < 900; i++) {
+    const bright = random() < 0.3;
+    stars.push({
+      col: Math.floor(random() * columns),
+      row: Math.floor(random() * rows),
+      glyph: bright ? "+" : random() < 0.5 ? "." : "'",
+      arm: 0,
+      base: 0.5 + random() * 0.5,
+      speed: 0.6 + random() * 2.2,
+      phase: random() * 6.28,
+      tint: bright ? [220, 230, 252] : [176, 190, 224]
+    });
+  }
+  for (let i = 0; i < 110; i++) {
+    stars.push({
+      col: Math.floor(random() * columns),
+      row: Math.floor(random() * rows),
+      glyph: "+",
+      arm: 2 + Math.floor(random() * 5),
+      base: 0.6 + random() * 0.4,
+      speed: 0.5 + random() * 1.4,
+      phase: random() * 6.28,
+      tint: random() < 0.2 ? [130, 176, 255] : [206, 216, 238]
+    });
+  }
+}
+
+function resize() {
+  const cssWidth = Math.max(1, canvas.clientWidth);
+  const cssHeight = Math.max(1, canvas.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(cssWidth * dpr);
+  canvas.height = Math.round(cssHeight * dpr);
+  width = 1920;
+  height = 1920 * (cssHeight / cssWidth);
+  scale = canvas.width / width;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.font = "22px " + FONT;
+  cellWidth = Math.ceil(ctx.measureText("M").width * 10) / 10;
+  cellHeight = 24;
+  barHeight = Math.round(height * 0.04);
+  columns = Math.floor(width / cellWidth);
+  rows = Math.floor((height - barHeight) / cellHeight);
+  offsetX = (width - columns * cellWidth) / 2;
+  offsetY = barHeight + (height - barHeight - rows * cellHeight) / 2 + cellHeight * 0.78;
+  occupied = new Uint8Array(columns * rows);
+  glowSmall.width = Math.max(1, Math.round(canvas.width / 4));
+  glowSmall.height = Math.max(1, Math.round(canvas.height / 4));
+  glowTiny.width = Math.max(1, Math.round(canvas.width / 16));
+  glowTiny.height = Math.max(1, Math.round(canvas.height / 16));
+  buildStars();
+}
+
+function applyGlow(strength) {
+  const small = glowSmall.getContext("2d");
+  const tiny = glowTiny.getContext("2d");
+  small.drawImage(canvas, 0, 0, glowSmall.width, glowSmall.height);
+  tiny.drawImage(glowSmall, 0, 0, glowTiny.width, glowTiny.height);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = strength;
+  ctx.drawImage(glowSmall, 0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = strength * 1.4;
+  ctx.drawImage(glowTiny, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+}
+
+function glyphAt(brightness, col, row) {
+  const wobble = hash(col, row) * 0.05;
+  const index = Math.floor(clamp(brightness + wobble - 0.025) * CHARSET.length);
+  return CHARSET[Math.min(CHARSET.length - 1, index)];
+}
+
+function sampleKeys(keys, t) {
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const [t0, v0] = keys[i - 1];
+      const [t1, v1] = keys[i];
+      const [, vPrev] = keys[Math.max(0, i - 2)];
+      const [, vNext] = keys[Math.min(keys.length - 1, i + 1)];
+      const x = (t - t0) / (t1 - t0);
+      const m0 = (v1 - vPrev) / 2;
+      const m1 = (vNext - v0) / 2;
+      const x2 = x * x;
+      const x3 = x2 * x;
+      return (2 * x3 - 3 * x2 + 1) * v0 + (x3 - 2 * x2 + x) * m0 + (-2 * x3 + 3 * x2) * v1 + (x3 - x2) * m1;
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+
+function camera(t) {
+  const logZoom = Math.max(0, sampleKeys(ZOOM_KEYS, t));
+  const progress = clamp(logZoom / ZOOM_END);
+  const contentHeight = height - barHeight;
+  return {
+    x: lerp(0.34, 0.5, smooth(progress)) * width,
+    y: barHeight + lerp(0.5, 0.52, progress) * contentHeight,
+    zoom: Math.exp(logZoom)
+  };
+}
+
+function lidEdges(x, opening) {
+  const u = (x - EYE_CENTER_X) / EYE_HALF_WIDTH;
+  const shape = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), 2.6)), 0.7);
+  return {
+    u,
+    shape,
+    top: EYE_LINE - UPPER_LID * opening * shape,
+    bottom: EYE_LINE + LOWER_LID * opening * shape
+  };
+}
+
+function shadeSkin(ex, ey, lid) {
+  const above = lid.top - ey;
+  const below = ey - lid.bottom;
+  let brightness = 0.3 + (valueNoise(ex * 2.1 + 5, ey * 2.1) - 0.5) * 0.18;
+  brightness += Math.sin(ey * 11 + valueNoise(ex * 0.8, ey * 0.8) * 5) * 0.025;
+  if (above > 0) {
+    brightness -= 0.22 * Math.exp(-above * 6);
+    brightness -= 0.24 * bump(above, 0.62, 0.09);
+    brightness += 0.1 * bump(above, 0.36, 0.2);
+    brightness += 0.08 * bump(above, 1.5, 0.5);
+    brightness -= 0.3 * bump(above, 2.4, 0.38);
+  }
+  if (below > 0) {
+    brightness -= 0.16 * Math.exp(-below * 5);
+    brightness -= 0.18 * bump(below, 0.6, 0.1);
+  }
+  const edge = clamp(Math.hypot(ex - EYE_CENTER_X, ey) / 9);
+  brightness *= 1 - 0.45 * edge;
+  brightness = clamp(brightness);
+  return { brightness, rgb: ramp3(SKIN, brightness, 0.45) };
+}
+
+function shadeSclera(ex, ey, lid, r) {
+  const aboveEdge = ey - lid.top;
+  let brightness = 0.9 - 0.3 * Math.pow(Math.abs(lid.u), 2.2);
+  brightness -= 0.3 * Math.exp(-aboveEdge * 4);
+  brightness -= 0.2 * Math.exp(-(lid.bottom - ey) * 5);
+  brightness -= 0.16 * clamp(1 - (r - 1) / 0.45);
+  brightness += (valueNoise(ex * 5, ey * 5) - 0.5) * 0.1;
+  brightness = clamp(brightness);
+  let rgb = mix(SCLERA.dark, SCLERA.light, clamp(brightness * 1.3));
+  const corner = clamp((Math.abs(lid.u) - 0.72) / 0.22);
+  rgb = mix(rgb, SCLERA.corner, corner * (lid.u < 0 ? 0.8 : 0.35));
+  const vein = valueNoise(ex * 9 + 20, ey * 3);
+  if (vein > 0.78) rgb = mix(rgb, SCLERA.corner, 0.45);
+  return { brightness, rgb };
+}
+
+function shadeIris(ex, ey, lid, r, t) {
+  const angle = Math.atan2(ey, ex);
+  const swirl = valueNoise(ex * 4 + 7, ey * 4 + 3);
+  const broad = 0.5 + 0.5 * Math.sin(angle * 13 + swirl * 5 + t * 0.04);
+  const fine = 0.5 + 0.5 * Math.sin(angle * 47 + swirl * 9);
+  const streaks = broad * 0.6 + fine * 0.4;
+  const collar = clamp((0.56 - r) / 0.18);
+  const limbal = clamp((r - 0.78) / 0.22);
+  const midZone = clamp(1 - limbal * 0.7);
+  let brightness = 0.46 + 0.36 * streaks * midZone + 0.14 * collar - 0.55 * limbal * limbal;
+  brightness -= 0.3 * Math.exp(-(ey - lid.top) * 3.2);
+  brightness += (valueNoise(ex * 12, ey * 12) - 0.5) * 0.1;
+  brightness = clamp(brightness);
+  let rgb = ramp3(IRIS, brightness, 0.55);
+  rgb = mix(rgb, IRIS_RIM, collar * 0.45);
+  return { brightness, rgb };
+}
+
+function shadePlanet(dx, dy, radius, t) {
+  const depth = Math.sqrt(Math.max(0, 1 - radius * radius));
+  const bands = Math.sin(dy * 12 + valueNoise(dx * 2 + 3, dy * 2) * 3 + t * 0.2) * 0.07;
+  const grain = valueNoise(dx * 12 + 31, dy * 12 - t * 0.1);
+  const brightness = clamp(0.28 + 0.56 * Math.pow(depth, 0.6) + bands + (grain - 0.5) * 0.26);
+  return { brightness, rgb: ramp3(PLANET, brightness, 0.5) };
+}
+
+function drawEye(t) {
+  const appearFade = easeInOut(clamp((t - APPEAR_FROM) / (APPEAR_TO - APPEAR_FROM)));
+  if (appearFade <= 0) return;
+  const opening = easeInOut(clamp((t - OPEN_FROM) / (OPEN_TO - OPEN_FROM)));
+  const eyeFade = 1 - easeInOut(clamp((t - EYE_FADE_FROM) / (EYE_FADE_TO - EYE_FADE_FROM)));
+  const spaceAmount = easeInOut(clamp((t - SPACE_FROM) / (SPACE_TO - SPACE_FROM)));
+  const planetAmount = easeInOut(clamp((t - PLANET_FROM) / (PLANET_TO - PLANET_FROM)));
+  const cam = camera(t);
+  const unit = cam.zoom * IRIS_PIXELS * width;
+  const pupilRadius = PUPIL_RADIUS * (1 + 0.03 * Math.sin(t * 0.8));
+  const planetRadius = lerp(0.055, 0.17, easeInOut(clamp((t - PLANET_FROM) / (DURATION - PLANET_FROM)))) * width;
+  const planetX = width * 0.5;
+  const planetY = barHeight + (height - barHeight) * 0.56;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) {
+      const px = offsetX + col * cellWidth + cellWidth / 2;
+      const py = offsetY + row * cellHeight - cellHeight * 0.3;
+      const ex = (px - cam.x) / unit;
+      const ey = (py - cam.y) / unit;
+      const r = Math.hypot(ex, ey);
+      const lid = lidEdges(ex, opening);
+      const insideEye = ey > lid.top && ey < lid.bottom && lid.shape > 0.02;
+      const index = row * columns + col;
+      const highlight = Math.exp(-(Math.pow(ex + 0.4, 2) + Math.pow(ey + 0.36, 2)) / 0.02);
+      const inPupil = insideEye && r < pupilRadius;
+      if (inPupil && highlight < 0.4) {
+        const sx = (px - planetX) / planetRadius;
+        const sy = (py - planetY) / planetRadius;
+        const sr = Math.hypot(sx, sy);
+        if (planetAmount > 0 && sr < 1) {
+          const shade = shadePlanet(sx, sy, Math.min(sr, 0.999), t);
+          const alpha = planetAmount * clamp(appearFade * 1.7 - hash(row, col + 5) * 0.7);
+          occupied[index] = 1;
+          ctx.fillStyle = toRgba(shade.rgb[0], shade.rgb[1], shade.rgb[2], alpha);
+          ctx.fillText(glyphAt(shade.brightness, col, row), offsetX + col * cellWidth, offsetY + row * cellHeight);
+        }
+        continue;
+      }
+      occupied[index] = 1;
+      const appear = clamp(appearFade * 1.7 - hash(row, col + 11) * 0.7) * eyeFade;
+      if (appear <= 0.02) continue;
+      let shade;
+      if (!insideEye) shade = shadeSkin(ex, ey, lid);
+      else if (r < 1) shade = shadeIris(ex, ey, lid, r, t);
+      else shade = shadeSclera(ex, ey, lid, r);
+      let alpha = appear;
+      if (insideEye && r < 1 && highlight > 0.4) {
+        shade = { brightness: 0.92, rgb: [255, 246, 232] };
+        alpha *= inPupil ? 1 - spaceAmount * 0.8 : 1;
+      }
+      if (shade.brightness < 0.07) continue;
+      if (insideEye && r < 1) {
+        ctx.fillStyle = toRgba(shade.rgb[0] * 0.22, shade.rgb[1] * 0.22, shade.rgb[2] * 0.22, alpha * 0.9);
+        ctx.fillRect(offsetX + col * cellWidth, offsetY + row * cellHeight - cellHeight * 0.78, cellWidth, cellHeight);
+      }
+      ctx.fillStyle = toRgba(shade.rgb[0], shade.rgb[1], shade.rgb[2], alpha);
+      ctx.fillText(glyphAt(shade.brightness, col, row), offsetX + col * cellWidth, offsetY + row * cellHeight);
+    }
+  }
+  drawStars(t, spaceAmount);
+}
+
+function drawTitleBar() {
+  ctx.fillStyle = "#f3f4f6";
+  ctx.fillRect(0, 0, width, barHeight);
+  ctx.fillStyle = "#d3d6db";
+  ctx.fillRect(0, barHeight - 1.5, width, 1.5);
+  ctx.fillStyle = "#4a4f57";
+  ctx.font = "400 " + Math.round(barHeight * 0.38) + "px Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+  ctx.fillText("Eye -> Space", barHeight * 1.05, barHeight * 0.64);
+  ctx.fillStyle = "#3c7fd6";
+  ctx.beginPath();
+  ctx.moveTo(barHeight * 0.34, barHeight * 0.76);
+  ctx.lineTo(barHeight * 0.66, barHeight * 0.24);
+  ctx.lineTo(barHeight * 0.76, barHeight * 0.32);
+  ctx.lineTo(barHeight * 0.44, barHeight * 0.82);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#5a606a";
+  ctx.lineWidth = 2;
+  const btnX = width - barHeight * 0.85;
+  ctx.beginPath();
+  ctx.moveTo(btnX - barHeight * 0.12, barHeight * 0.34);
+  ctx.lineTo(btnX + barHeight * 0.12, barHeight * 0.66);
+  ctx.moveTo(btnX + barHeight * 0.12, barHeight * 0.34);
+  ctx.lineTo(btnX - barHeight * 0.12, barHeight * 0.66);
+  ctx.stroke();
+  ctx.strokeStyle = "#9aa0aa";
+  ctx.strokeRect(btnX - barHeight * 1.12, barHeight * 0.35, barHeight * 0.22, barHeight * 0.3);
+  ctx.beginPath();
+  ctx.moveTo(btnX - barHeight * 2.1, barHeight * 0.5);
+  ctx.lineTo(btnX - barHeight * 1.86, barHeight * 0.5);
+  ctx.stroke();
+}
+
+function render(now) {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.textBaseline = "alphabetic";
+  let t = 0;
+  if (startedAt !== null) {
+    while (now - startedAt >= DURATION * 1000) startedAt += DURATION * 1000;
+    t = (now - startedAt) / 1000;
+  }
+  ctx.fillStyle = BACKGROUND;
+  ctx.fillRect(0, 0, width, height);
+  if (startedAt === null) return;
+  occupied.fill(0);
+  ctx.font = "22px " + FONT;
+  drawEye(t);
+  applyGlow(0.3);
+  drawTitleBar();
+}
+
+function tick(now) {
+  render(now);
+  requestAnimationFrame(tick);
+}
+
+function begin() {
+  startedAt = performance.now();
+  document.body.classList.add("running");
+}
+
+function start() {
+  if (startedAt === null) begin();
+}
+
+const recording = new URLSearchParams(location.search).has("kayit");
+
+document.addEventListener("pointerdown", event => {
+  event.preventDefault();
+  start();
+}, { passive: false });
+
+document.addEventListener("keydown", event => {
+  if (event.code === "Space" || event.key === "Enter") {
+    event.preventDefault();
+    start();
+  } else if (event.key === "r" || event.key === "R") {
+    begin();
+  }
+});
+
+window.addEventListener("resize", resize);
+
+if (recording) {
+  document.body.classList.add("record");
+  setTimeout(start, 1000);
+}
+
+resize();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
