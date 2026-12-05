@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>shine forever</title>
 <style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
 html, body {
   width: 100%;
   height: 100%;
@@ -17,10 +21,23 @@ html, body {
   -webkit-user-select: none;
   user-select: none;
 }
-html { position: fixed; inset: 0; }
-body { cursor: pointer; }
-body.running, body.record { cursor: none; }
-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+html {
+  position: fixed;
+  inset: 0;
+}
+body {
+  cursor: pointer;
+}
+body.running, body.record {
+  cursor: none;
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 #hint {
   position: fixed;
   left: 50%;
@@ -31,182 +48,27 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   color: rgba(220, 230, 245, 0.26);
   pointer-events: none;
 }
-body.running #hint, body.record #hint, body.kod #hint { display: none; }
+body.running #hint, body.record #hint {
+  display: none;
+}
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
 <div id="hint">dokun</div>
 <script>
-const DURATION = 18;
-const EDITOR_END = 1;
-const APPEAR_FROM = 1.65;
-const APPEAR_TO = 3.05;
-const MERGE_FROM = 3.9;
-const MERGE_TO = 6.5;
-const SPLIT_FROM = 13.15;
-const SPLIT_TO = 17.2;
-const RAMP = ".:'`-;|/\\(){}[]!lirjftxuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@";
+const DURATION = 17;
+const APPEAR_FROM = 0.65;
+const APPEAR_TO = 2.05;
+const MERGE_FROM = 2.9;
+const MERGE_TO = 5.5;
+const SPLIT_FROM = 12.15;
+const SPLIT_TO = 16.2;
+const METEOR_FROM = 6.5;
+const METEOR_TO = 8.25;
+const CHARSET = ".:'`-;|/\\(){}[]!lirjftxuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@";
 const FONT = "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', Menlo, monospace";
-const BG = "#03050b";
-
-const scene = document.getElementById("scene");
-const ctx = scene.getContext("2d", { alpha: false });
-const glowSmall = document.createElement("canvas");
-const glowTiny = document.createElement("canvas");
-
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const lerp = (a, b, x) => a + (b - a) * x;
-const easeInOut = x => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
-const mix = (a, b, x) => [lerp(a[0], b[0], x), lerp(a[1], b[1], x), lerp(a[2], b[2], x)];
-
-function hash(x, y) {
-  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-function vnoise(x, y) {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = yf * yf * (3 - 2 * yf);
-  return lerp(lerp(hash(xi, yi), hash(xi + 1, yi), u), lerp(hash(xi, yi + 1), hash(xi + 1, yi + 1), u), v);
-}
-
-function seeded(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-let W = 1920;
-let H = 1080;
-let scale = 1;
-let cw = 11;
-let ch = 24;
-let cols = 100;
-let rows = 40;
-let ox = 0;
-let oy = 0;
-let barH = 40;
-let taken = new Uint8Array(1);
-let startedAt = null;
-let stars = [];
-const colorCache = new Map();
-const kodMode = new URLSearchParams(location.search).has("kod");
-
-function rgba(r, g, b, a) {
-  const key = (Math.round(r / 6) * 6 << 24) + (Math.round(g / 6) * 6 << 16) + (Math.round(b / 6) * 6 << 8) + Math.round(a * 16);
-  let value = colorCache.get(key);
-  if (!value) {
-    value = "rgba(" + Math.min(255, Math.round(r / 6) * 6) + "," + Math.min(255, Math.round(g / 6) * 6) + "," + Math.min(255, Math.round(b / 6) * 6) + "," + (Math.round(a * 16) / 16) + ")";
-    colorCache.set(key, value);
-  }
-  return value;
-}
-
-function put(c, r, glyph, R, G, B, a) {
-  if (c < 0 || r < 0 || c >= cols || r >= rows || a < 0.04) return;
-  if (taken[r * cols + c]) return;
-  ctx.fillStyle = rgba(R, G, B, a);
-  ctx.fillText(glyph, ox + c * cw, oy + r * ch);
-}
-
-function stampStars(t) {
-  for (const s of stars) {
-    const a = s.base * (0.55 + 0.45 * Math.sin(t * s.speed + s.phase));
-    if (a < 0.05) continue;
-    put(s.col, s.row, s.glyph, s.tint[0], s.tint[1], s.tint[2], a);
-    if (s.arm === 0 || a < 0.35) continue;
-    for (let k = 1; k <= s.arm; k++) {
-      const fade = a * (1 - k / (s.arm + 1));
-      put(s.col, s.row - k, "|", s.tint[0], s.tint[1], s.tint[2], fade);
-      put(s.col, s.row + k, "|", s.tint[0], s.tint[1], s.tint[2], fade);
-    }
-    for (let k = 1; k <= s.arm + 1; k++) {
-      const fade = a * 0.8 * (1 - k / (s.arm + 3));
-      put(s.col - k, s.row, "-", s.tint[0], s.tint[1], s.tint[2], fade);
-      put(s.col + k, s.row, "-", s.tint[0], s.tint[1], s.tint[2], fade);
-    }
-  }
-}
-
-function buildStars() {
-  const rand = seeded(7);
-  stars = [];
-  for (let i = 0; i < 110; i++) {
-    const bright = rand() < 0.2;
-    stars.push({
-      col: Math.floor(rand() * cols),
-      row: Math.floor(rand() * rows),
-      glyph: bright ? "+" : rand() < 0.5 ? "." : "'",
-      arm: 0,
-      base: 0.45 + rand() * 0.55,
-      speed: 0.6 + rand() * 2.2,
-      phase: rand() * 6.28,
-      tint: bright ? [214, 226, 250] : [170, 186, 220]
-    });
-  }
-  for (let i = 0; i < 26; i++) {
-    stars.push({
-      col: Math.floor(rand() * cols),
-      row: Math.floor(rand() * rows),
-      glyph: "+",
-      arm: 2 + Math.floor(rand() * 5),
-      base: 0.6 + rand() * 0.4,
-      speed: 0.5 + rand() * 1.4,
-      phase: rand() * 6.28,
-      tint: rand() < 0.2 ? [120, 170, 255] : [200, 212, 236]
-    });
-  }
-}
-
-function resize() {
-  const cssW = Math.max(1, scene.clientWidth);
-  const cssH = Math.max(1, scene.clientHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  scene.width = Math.round(cssW * dpr);
-  scene.height = Math.round(cssH * dpr);
-  W = 1920;
-  H = 1920 * (cssH / cssW);
-  scale = scene.width / W;
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.font = "22px " + FONT;
-  cw = Math.ceil(ctx.measureText("M").width * 10) / 10;
-  ch = 24;
-  barH = Math.round(H * 0.036);
-  cols = Math.floor(W / cw);
-  rows = Math.floor((H - barH) / ch);
-  ox = (W - cols * cw) / 2;
-  oy = barH + (H - barH - rows * ch) / 2 + ch * 0.78;
-  taken = new Uint8Array(cols * rows);
-  glowSmall.width = Math.max(1, Math.round(scene.width / 4));
-  glowSmall.height = Math.max(1, Math.round(scene.height / 4));
-  glowTiny.width = Math.max(1, Math.round(scene.width / 16));
-  glowTiny.height = Math.max(1, Math.round(scene.height / 16));
-  buildStars();
-}
-
-function glow(strength) {
-  const small = glowSmall.getContext("2d");
-  const tiny = glowTiny.getContext("2d");
-  small.drawImage(scene, 0, 0, glowSmall.width, glowSmall.height);
-  tiny.drawImage(glowSmall, 0, 0, glowTiny.width, glowTiny.height);
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = strength;
-  ctx.drawImage(glowSmall, 0, 0, scene.width, scene.height);
-  ctx.globalAlpha = strength * 1.4;
-  ctx.drawImage(glowTiny, 0, 0, scene.width, scene.height);
-  ctx.restore();
-}
-
+const BACKGROUND = "#03050b";
 const SUN_DARK = [150, 66, 24];
 const SUN_MID = [244, 148, 44];
 const SUN_LIGHT = [255, 238, 180];
@@ -214,231 +76,301 @@ const MOON_DARK = [44, 38, 176];
 const MOON_MID = [48, 120, 255];
 const MOON_LIGHT = [150, 196, 255];
 
-function shadeSun(dx, dy, r, t) {
-  const z = Math.sqrt(Math.max(0, 1 - r * r));
-  const grain = vnoise(dx * 7 + t * 0.085, dy * 7 - t * 0.064) * 0.6 + vnoise(dx * 17 - t * 0.14, dy * 17 + 3) * 0.4;
-  const b = clamp(0.22 + 0.58 * Math.pow(z, 0.55) + (grain - 0.5) * 0.46);
-  const heat = vnoise(dx * 4 + 9, dy * 4 + t * 0.036);
-  let rgb = b < 0.5 ? mix(SUN_DARK, SUN_MID, b / 0.5) : mix(SUN_MID, SUN_LIGHT, (b - 0.5) / 0.5);
-  rgb = [rgb[0] + (heat - 0.5) * 36, rgb[1] + (heat - 0.5) * 48, rgb[2] + (heat - 0.5) * 36];
-  return { b, rgb };
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d", { alpha: false });
+const glowSmall = document.createElement("canvas");
+const glowTiny = document.createElement("canvas");
+const colorCache = new Map();
+
+const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeInOut = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+function hash(x, y) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function shadeMoon(dx, dy, r, t) {
-  const z = Math.sqrt(Math.max(0, 1 - r * r));
-  const maria = vnoise(dx * 3.2 + 40, dy * 3.2 + t * 0.021);
+function valueNoise(x, y) {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const xf = x - x0;
+  const yf = y - y0;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const n00 = hash(x0, y0);
+  const n10 = hash(x0 + 1, y0);
+  const n01 = hash(x0, y0 + 1);
+  const n11 = hash(x0 + 1, y0 + 1);
+  return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v);
+}
+
+function createRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+let width = 1920;
+let height = 1080;
+let scale = 1;
+let cellWidth = 11;
+let cellHeight = 24;
+let columns = 100;
+let rows = 40;
+let offsetX = 0;
+let offsetY = 0;
+let barHeight = 40;
+let occupied = new Uint8Array(1);
+let startedAt = null;
+let stars = [];
+
+function toRgba(r, g, b, alpha) {
+  const key = (Math.round(r / 6) * 6 << 24) + (Math.round(g / 6) * 6 << 16) + (Math.round(b / 6) * 6 << 8) + Math.round(alpha * 16);
+  let value = colorCache.get(key);
+  if (!value) {
+    const red = Math.min(255, Math.round(r / 6) * 6);
+    const green = Math.min(255, Math.round(g / 6) * 6);
+    const blue = Math.min(255, Math.round(b / 6) * 6);
+    const a = Math.round(alpha * 16) / 16;
+    value = "rgba(" + red + "," + green + "," + blue + "," + a + ")";
+    colorCache.set(key, value);
+  }
+  return value;
+}
+
+function stamp(col, row, glyph, r, g, b, alpha) {
+  if (col < 0 || row < 0 || col >= columns || row >= rows || alpha < 0.04) return;
+  if (occupied[row * columns + col]) return;
+  ctx.fillStyle = toRgba(r, g, b, alpha);
+  ctx.fillText(glyph, offsetX + col * cellWidth, offsetY + row * cellHeight);
+}
+
+function drawStars(t) {
+  for (const star of stars) {
+    const alpha = star.base * (0.55 + 0.45 * Math.sin(t * star.speed + star.phase));
+    if (alpha < 0.05) continue;
+    stamp(star.col, star.row, star.glyph, star.tint[0], star.tint[1], star.tint[2], alpha);
+    if (star.arm === 0 || alpha < 0.35) continue;
+    for (let k = 1; k <= star.arm; k++) {
+      const fade = alpha * (1 - k / (star.arm + 1));
+      stamp(star.col, star.row - k, "|", star.tint[0], star.tint[1], star.tint[2], fade);
+      stamp(star.col, star.row + k, "|", star.tint[0], star.tint[1], star.tint[2], fade);
+    }
+    for (let k = 1; k <= star.arm + 1; k++) {
+      const fade = alpha * 0.8 * (1 - k / (star.arm + 3));
+      stamp(star.col - k, star.row, "-", star.tint[0], star.tint[1], star.tint[2], fade);
+      stamp(star.col + k, star.row, "-", star.tint[0], star.tint[1], star.tint[2], fade);
+    }
+  }
+}
+
+function buildStars() {
+  const random = createRng(7);
+  stars = [];
+  for (let i = 0; i < 110; i++) {
+    const bright = random() < 0.2;
+    stars.push({
+      col: Math.floor(random() * columns),
+      row: Math.floor(random() * rows),
+      glyph: bright ? "+" : random() < 0.5 ? "." : "'",
+      arm: 0,
+      base: 0.45 + random() * 0.55,
+      speed: 0.6 + random() * 2.2,
+      phase: random() * 6.28,
+      tint: bright ? [214, 226, 250] : [170, 186, 220]
+    });
+  }
+  for (let i = 0; i < 26; i++) {
+    stars.push({
+      col: Math.floor(random() * columns),
+      row: Math.floor(random() * rows),
+      glyph: "+",
+      arm: 2 + Math.floor(random() * 5),
+      base: 0.6 + random() * 0.4,
+      speed: 0.5 + random() * 1.4,
+      phase: random() * 6.28,
+      tint: random() < 0.2 ? [120, 170, 255] : [200, 212, 236]
+    });
+  }
+}
+
+function resize() {
+  const cssWidth = Math.max(1, canvas.clientWidth);
+  const cssHeight = Math.max(1, canvas.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(cssWidth * dpr);
+  canvas.height = Math.round(cssHeight * dpr);
+  width = 1920;
+  height = 1920 * (cssHeight / cssWidth);
+  scale = canvas.width / width;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.font = "22px " + FONT;
+  cellWidth = Math.ceil(ctx.measureText("M").width * 10) / 10;
+  cellHeight = 24;
+  barHeight = Math.round(height * 0.036);
+  columns = Math.floor(width / cellWidth);
+  rows = Math.floor((height - barHeight) / cellHeight);
+  offsetX = (width - columns * cellWidth) / 2;
+  offsetY = barHeight + (height - barHeight - rows * cellHeight) / 2 + cellHeight * 0.78;
+  occupied = new Uint8Array(columns * rows);
+  glowSmall.width = Math.max(1, Math.round(canvas.width / 4));
+  glowSmall.height = Math.max(1, Math.round(canvas.height / 4));
+  glowTiny.width = Math.max(1, Math.round(canvas.width / 16));
+  glowTiny.height = Math.max(1, Math.round(canvas.height / 16));
+  buildStars();
+}
+
+function applyGlow(strength) {
+  const small = glowSmall.getContext("2d");
+  const tiny = glowTiny.getContext("2d");
+  small.drawImage(canvas, 0, 0, glowSmall.width, glowSmall.height);
+  tiny.drawImage(glowSmall, 0, 0, glowTiny.width, glowTiny.height);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = strength;
+  ctx.drawImage(glowSmall, 0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = strength * 1.4;
+  ctx.drawImage(glowTiny, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+}
+
+function shadeSun(dx, dy, radius, t) {
+  const depth = Math.sqrt(Math.max(0, 1 - radius * radius));
+  const grain = valueNoise(dx * 7 + t * 0.085, dy * 7 - t * 0.064) * 0.6
+    + valueNoise(dx * 17 - t * 0.14, dy * 17 + 3) * 0.4;
+  const brightness = clamp(0.22 + 0.58 * Math.pow(depth, 0.55) + (grain - 0.5) * 0.46);
+  const heat = valueNoise(dx * 4 + 9, dy * 4 + t * 0.036);
+  let rgb = brightness < 0.5
+    ? mix(SUN_DARK, SUN_MID, brightness / 0.5)
+    : mix(SUN_MID, SUN_LIGHT, (brightness - 0.5) / 0.5);
+  rgb = [
+    rgb[0] + (heat - 0.5) * 36,
+    rgb[1] + (heat - 0.5) * 48,
+    rgb[2] + (heat - 0.5) * 36
+  ];
+  return { brightness, rgb };
+}
+
+function shadeMoon(dx, dy, radius, t) {
+  const depth = Math.sqrt(Math.max(0, 1 - radius * radius));
+  const maria = valueNoise(dx * 3.2 + 40, dy * 3.2 + t * 0.021);
   const bands = Math.sin(dy * 15 + maria * 4 + t * 0.25) * 0.09;
-  const grain = vnoise(dx * 15 + 5, dy * 15 - t * 0.11);
-  const b = clamp(0.3 + 0.5 * Math.pow(z, 0.5) + bands + (maria - 0.5) * 0.32 + (grain - 0.5) * 0.2);
-  const rgb = b < 0.55 ? mix(MOON_DARK, MOON_MID, b / 0.55) : mix(MOON_MID, MOON_LIGHT, (b - 0.55) / 0.45);
-  return { b, rgb };
+  const grain = valueNoise(dx * 15 + 5, dy * 15 - t * 0.11);
+  const brightness = clamp(0.3 + 0.5 * Math.pow(depth, 0.5) + bands + (maria - 0.5) * 0.32 + (grain - 0.5) * 0.2);
+  const rgb = brightness < 0.55
+    ? mix(MOON_DARK, MOON_MID, brightness / 0.55)
+    : mix(MOON_MID, MOON_LIGHT, (brightness - 0.55) / 0.45);
+  return { brightness, rgb };
 }
 
-function glyphFor(b, c, r) {
-  const wobble = hash(c, r) * 0.05;
-  return RAMP[Math.min(RAMP.length - 1, Math.floor(clamp(b + wobble - 0.025) * RAMP.length))];
+function glyphAt(brightness, col, row) {
+  const wobble = hash(col, row) * 0.05;
+  const index = Math.floor(clamp(brightness + wobble - 0.025) * CHARSET.length);
+  return CHARSET[Math.min(CHARSET.length - 1, index)];
 }
 
-function bodies(t) {
+function bodyPositions(t) {
   const merge = easeInOut(clamp((t - MERGE_FROM) / (MERGE_TO - MERGE_FROM)));
   const split = easeInOut(clamp((t - SPLIT_FROM) / (SPLIT_TO - SPLIT_FROM)));
-  const contentH = H - barH;
-  const sunR = contentH * 0.335;
-  const midY = barH + contentH * 0.55 + Math.sin(t * 0.5) * contentH * 0.004;
-  const sunX = lerp(lerp(0.27, 0.5, merge), 0.73, split) * W;
-  const moonX = lerp(lerp(0.72, 0.5, merge), 0.27, split) * W;
-  const moonR = sunR * lerp(lerp(0.78, 1.12, merge), 0.82, split);
+  const contentHeight = height - barHeight;
+  const sunRadius = contentHeight * 0.335;
+  const midY = barHeight + contentHeight * 0.55 + Math.sin(t * 0.5) * contentHeight * 0.004;
+  const sunX = lerp(lerp(0.27, 0.5, merge), 0.73, split) * width;
+  const moonX = lerp(lerp(0.72, 0.5, merge), 0.27, split) * width;
+  const moonRadius = sunRadius * lerp(lerp(0.78, 1.12, merge), 0.82, split);
   return {
-    sun: { x: sunX, y: midY, r: sunR },
-    moon: { x: moonX, y: midY + contentH * 0.01, r: moonR }
+    sun: { x: sunX, y: midY, radius: sunRadius },
+    moon: { x: moonX, y: midY + contentHeight * 0.01, radius: moonRadius }
   };
 }
 
 function drawBodies(t) {
   const fade = easeInOut(clamp((t - APPEAR_FROM) / (APPEAR_TO - APPEAR_FROM)));
   if (fade <= 0) return;
-  const { sun, moon } = bodies(t);
+  const { sun, moon } = bodyPositions(t);
   const warm = [255, 200, 120];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const px = ox + c * cw + cw / 2;
-      const py = oy + r * ch - ch * 0.3;
-      const mdx = (px - moon.x) / moon.r;
-      const mdy = (py - moon.y) / moon.r;
-      const mr = Math.hypot(mdx, mdy);
-      const edgeNoise = (hash(c, r) - 0.5) * 0.02;
-      const sdx = (px - sun.x) / sun.r;
-      const sdy = (py - sun.y) / sun.r;
-      const sr = Math.hypot(sdx, sdy);
-      const inMoon = mr < 1 + edgeNoise;
-      const inSun = sr < 1 + edgeNoise;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) {
+      const px = offsetX + col * cellWidth + cellWidth / 2;
+      const py = offsetY + row * cellHeight - cellHeight * 0.3;
+      const moonDx = (px - moon.x) / moon.radius;
+      const moonDy = (py - moon.y) / moon.radius;
+      const moonDist = Math.hypot(moonDx, moonDy);
+      const sunDx = (px - sun.x) / sun.radius;
+      const sunDy = (py - sun.y) / sun.radius;
+      const sunDist = Math.hypot(sunDx, sunDy);
+      const edgeNoise = (hash(col, row) - 0.5) * 0.02;
+      const inMoon = moonDist < 1 + edgeNoise;
+      const inSun = sunDist < 1 + edgeNoise;
       if (!inMoon && !inSun) continue;
-      const appear = clamp(fade * 1.7 - hash(r, c + 11) * 0.7);
+      const appear = clamp(fade * 1.7 - hash(row, col + 11) * 0.7);
       if (appear <= 0) continue;
       let shade;
       let rgb;
       if (inMoon) {
-        shade = shadeMoon(mdx, mdy, Math.min(mr, 0.999), t);
+        shade = shadeMoon(moonDx, moonDy, Math.min(moonDist, 0.999), t);
         rgb = shade.rgb;
-        if (inSun) rgb = mix(rgb, warm, 0.2 * (1 - sr * 0.5));
+        if (inSun) rgb = mix(rgb, warm, 0.2 * (1 - sunDist * 0.5));
       } else {
-        shade = shadeSun(sdx, sdy, Math.min(sr, 0.999), t);
+        shade = shadeSun(sunDx, sunDy, Math.min(sunDist, 0.999), t);
         rgb = shade.rgb;
       }
-      taken[r * cols + c] = 1;
-      ctx.fillStyle = rgba(rgb[0], rgb[1], rgb[2], appear);
-      ctx.fillText(glyphFor(shade.b, c, r), ox + c * cw, oy + r * ch);
+      occupied[row * columns + col] = 1;
+      ctx.fillStyle = toRgba(rgb[0], rgb[1], rgb[2], appear);
+      ctx.fillText(glyphAt(shade.brightness, col, row), offsetX + col * cellWidth, offsetY + row * cellHeight);
     }
   }
 }
 
 function drawMeteor(t) {
-  const from = 7.5;
-  const to = 9.25;
-  if (t < from || t > to) return;
-  const p = (t - from) / (to - from);
-  const headC = Math.round(lerp(cols * 0.17, cols * 0.05, p));
-  const headR = Math.round(lerp(rows * 0.2, rows * 0.36, p));
-  const fade = Math.sin(p * Math.PI);
-  put(headC, headR, "0", 220, 232, 255, fade);
+  if (t < METEOR_FROM || t > METEOR_TO) return;
+  const progress = (t - METEOR_FROM) / (METEOR_TO - METEOR_FROM);
+  const headCol = Math.round(lerp(columns * 0.17, columns * 0.05, progress));
+  const headRow = Math.round(lerp(rows * 0.2, rows * 0.36, progress));
+  const fade = Math.sin(progress * Math.PI);
+  stamp(headCol, headRow, "0", 220, 232, 255, fade);
   for (let k = 1; k <= 9; k++) {
-    put(headC + k, headR - Math.round(k * 0.55), "/", 190, 206, 240, fade * (1 - k / 10));
+    stamp(headCol + k, headRow - Math.round(k * 0.55), "/", 190, 206, 240, fade * (1 - k / 10));
   }
 }
 
-function drawBar() {
-  const g = ctx.createLinearGradient(0, 0, 0, barH);
-  g.addColorStop(0, "#2d9bff");
-  g.addColorStop(1, "#1a82ec");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, barH);
+function drawTitleBar() {
+  const gradient = ctx.createLinearGradient(0, 0, 0, barHeight);
+  gradient.addColorStop(0, "#2d9bff");
+  gradient.addColorStop(1, "#1a82ec");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, barHeight);
   ctx.fillStyle = "#eaf4ff";
-  ctx.font = "500 " + Math.round(barH * 0.4) + "px Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
-  ctx.fillText("Sun & Moon", barH * 1.1, barH * 0.64);
+  ctx.font = "500 " + Math.round(barHeight * 0.4) + "px Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+  ctx.fillText("Sun & Moon", barHeight * 1.1, barHeight * 0.64);
   ctx.fillStyle = "#cfe6ff";
   ctx.beginPath();
-  ctx.moveTo(barH * 0.36, barH * 0.75);
-  ctx.lineTo(barH * 0.7, barH * 0.25);
-  ctx.lineTo(barH * 0.78, barH * 0.32);
-  ctx.lineTo(barH * 0.44, barH * 0.82);
+  ctx.moveTo(barHeight * 0.36, barHeight * 0.75);
+  ctx.lineTo(barHeight * 0.7, barHeight * 0.25);
+  ctx.lineTo(barHeight * 0.78, barHeight * 0.32);
+  ctx.lineTo(barHeight * 0.44, barHeight * 0.82);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = "rgba(234, 244, 255, 0.85)";
   ctx.lineWidth = 2;
-  const bx = W - barH * 0.9;
+  const btnX = width - barHeight * 0.9;
   ctx.beginPath();
-  ctx.moveTo(bx - barH * 0.12, barH * 0.35);
-  ctx.lineTo(bx + barH * 0.12, barH * 0.65);
-  ctx.moveTo(bx + barH * 0.12, barH * 0.35);
-  ctx.lineTo(bx - barH * 0.12, barH * 0.65);
+  ctx.moveTo(btnX - barHeight * 0.12, barHeight * 0.35);
+  ctx.lineTo(btnX + barHeight * 0.12, barHeight * 0.65);
+  ctx.moveTo(btnX + barHeight * 0.12, barHeight * 0.35);
+  ctx.lineTo(btnX - barHeight * 0.12, barHeight * 0.65);
   ctx.stroke();
-  ctx.strokeRect(bx - barH * 0.95 - barH * 0.1, barH * 0.36, barH * 0.2, barH * 0.28);
+  ctx.strokeRect(btnX - barHeight * 1.05, barHeight * 0.36, barHeight * 0.2, barHeight * 0.28);
   ctx.beginPath();
-  ctx.moveTo(bx - barH * 1.9 - barH * 0.1, barH * 0.5);
-  ctx.lineTo(bx - barH * 1.9 + barH * 0.1, barH * 0.5);
+  ctx.moveTo(btnX - barHeight * 2.0, barHeight * 0.5);
+  ctx.lineTo(btnX - barHeight * 1.8, barHeight * 0.5);
   ctx.stroke();
-}
-
-const SHOWN = [put, stampStars, shadeMoon, glyphFor].map(fn => fn.toString()).join("\n\n").split("\n");
-
-const TOKEN = /(\s+)|("[^"]*"|'[^']*'|`[^`]*`)|(\b\d+\.?\d*\b)|(\b(?:function|const|let|return|if|for|of|continue|new|true|false|null)\b)|([A-Za-z_$][\w$]*)(?=\()|([A-Za-z_$][\w$]*)|(.)/g;
-
-function tokenColor(m) {
-  if (m[2]) return "#ce9178";
-  if (m[3]) return "#b5cea8";
-  if (m[4]) return /^(return|if|for|continue|of)$/.test(m[4]) ? "#c586c0" : "#569cd6";
-  if (m[5]) return "#dcdcaa";
-  if (m[6]) return "#9cdcfe";
-  return "#d4d4d4";
-}
-
-function drawEditor(alpha) {
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = "#0b1017";
-  ctx.fillRect(0, 0, W, H);
-  const menuH = H * 0.044;
-  ctx.fillStyle = "#0e1520";
-  ctx.fillRect(0, 0, W, menuH);
-  ctx.font = "400 " + Math.round(menuH * 0.38) + "px Inter, 'Segoe UI', Arial, sans-serif";
-  ctx.fillStyle = "#b8c4d6";
-  let mx = 22;
-  ["Go", "Run", "Terminal", "Help"].forEach(label => {
-    ctx.fillText(label, mx, menuH * 0.64);
-    mx += ctx.measureText(label).width + 26;
-  });
-  ctx.fillStyle = "#6f7f96";
-  ctx.fillText("\u2190   \u2192", mx + 30, menuH * 0.64);
-  const sx = W * 0.2;
-  const sw = W * 0.58;
-  ctx.fillStyle = "#121b29";
-  ctx.strokeStyle = "#2c3c56";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(sx, menuH * 0.14, sw, menuH * 0.72, 7);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = "#8d9db4";
-  ctx.fillText("sunMoon", sx + 18, menuH * 0.64);
-  const tabY = menuH;
-  const tabH = H * 0.04;
-  ctx.fillStyle = "#0d141d";
-  ctx.fillRect(0, tabY, W, tabH);
-  ctx.fillStyle = "#3b8ddd";
-  ctx.fillRect(18, tabY + tabH * 0.3, 14, 14);
-  ctx.fillStyle = "#c2cddb";
-  ctx.font = "italic 400 " + Math.round(tabH * 0.38) + "px Inter, 'Segoe UI', Arial, sans-serif";
-  ctx.fillText("Welcome", 44, tabY + tabH * 0.66);
-  ctx.fillStyle = "#0b1017";
-  ctx.fillRect(190, tabY, 250, tabH);
-  ctx.fillStyle = "#3b8ddd";
-  ctx.fillRect(190, tabY, 250, 2);
-  ctx.fillRect(210, tabY + tabH * 0.3, 14, 14);
-  ctx.font = "400 " + Math.round(tabH * 0.38) + "px Inter, 'Segoe UI', Arial, sans-serif";
-  ctx.fillStyle = "#dbe4f0";
-  ctx.fillText("sunMoon.js  1", 234, tabY + tabH * 0.66);
-  ctx.fillStyle = "#8d9db4";
-  ctx.fillText("\u00d7", 412, tabY + tabH * 0.68);
-  const crumbY = tabY + tabH;
-  ctx.fillStyle = "#8d9db4";
-  ctx.font = "400 " + Math.round(tabH * 0.34) + "px Inter, 'Segoe UI', Arial, sans-serif";
-  ctx.fillText("sunMoon.js  \u203a  stampStars", 44, crumbY + tabH * 0.62);
-  const statusH = H * 0.03;
-  const lineH = Math.round(H * 0.0255);
-  const fontPx = Math.round(lineH * 0.74);
-  ctx.font = fontPx + "px " + FONT;
-  const charW = ctx.measureText("M").width;
-  const top = crumbY + tabH + lineH * 0.2;
-  const count = Math.floor((H - statusH - top) / lineH);
-  const first = 309;
-  for (let i = 0; i < count && i < SHOWN.length; i++) {
-    const y = top + (i + 1) * lineH - lineH * 0.28;
-    if (i === 5) {
-      ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
-      ctx.fillRect(0, y - lineH * 0.74, W, lineH);
-    }
-    ctx.fillStyle = i === 5 ? "#aab6c8" : "#47576e";
-    const num = String(first + i);
-    ctx.fillText(num, 96 - charW * num.length, y);
-    const line = SHOWN[i].replace(/\t/g, "  ");
-    let col = 0;
-    TOKEN.lastIndex = 0;
-    let m;
-    while ((m = TOKEN.exec(line)) !== null) {
-      if (!m[0]) break;
-      if (!m[1]) {
-        ctx.fillStyle = tokenColor(m);
-        ctx.fillText(m[0], 138 + col * charW, y);
-      }
-      col += m[0].length;
-    }
-  }
-  ctx.fillStyle = "#0a64c8";
-  ctx.fillRect(0, H - statusH, W, statusH);
-  ctx.fillStyle = "#e6f1ff";
-  ctx.font = "400 " + Math.round(statusH * 0.5) + "px Inter, 'Segoe UI', Arial, sans-serif";
-  ctx.fillText("Ln 314, Col 9      Spaces: 2      UTF-8      JavaScript", 22, H - statusH * 0.32);
-  ctx.restore();
 }
 
 function render(now) {
@@ -451,29 +383,21 @@ function render(now) {
     while (now - startedAt >= DURATION * 1000) startedAt += DURATION * 1000;
     t = (now - startedAt) / 1000;
   }
-  if (kodMode) {
-    drawEditor(1);
-    return;
-  }
-  ctx.fillStyle = BG;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = BACKGROUND;
+  ctx.fillRect(0, 0, width, height);
   if (startedAt === null) return;
-  if (t < EDITOR_END) {
-    drawEditor(1 - clamp((t - (EDITOR_END - 0.12)) / 0.12) * 0.55);
-    return;
-  }
-  taken.fill(0);
+  occupied.fill(0);
   ctx.font = "22px " + FONT;
   drawBodies(t);
-  stampStars(t);
+  drawStars(t);
   drawMeteor(t);
-  glow(0.3);
-  drawBar();
+  applyGlow(0.3);
+  drawTitleBar();
 }
 
-function frame(now) {
+function tick(now) {
   render(now);
-  requestAnimationFrame(frame);
+  requestAnimationFrame(tick);
 }
 
 function begin() {
@@ -491,6 +415,7 @@ document.addEventListener("pointerdown", event => {
   event.preventDefault();
   start();
 }, { passive: false });
+
 document.addEventListener("keydown", event => {
   if (event.code === "Space" || event.key === "Enter") {
     event.preventDefault();
@@ -499,16 +424,16 @@ document.addEventListener("keydown", event => {
     begin();
   }
 });
+
 window.addEventListener("resize", resize);
 
-if (kodMode) document.body.classList.add("kod");
 if (recording) {
   document.body.classList.add("record");
   setTimeout(start, 1000);
 }
 
 resize();
-requestAnimationFrame(frame);
+requestAnimationFrame(tick);
 </script>
 </body>
 </html>
