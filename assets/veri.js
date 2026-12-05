@@ -20,6 +20,12 @@ const PROFIL = {
 //   kodlar/<klasor>/kod/index.html -> "Kodu gör" sayfası (başka bir klasörden kopyala, değiştirme)
 const KODLAR = [
   {
+    klasor: 'goz',
+    baslik: 'göz 🫀',
+    aciklama: 'ascii mavi bir göz kırpıyor, gözbebeğine yaklaşıyor, içinde bir kalp atıyor.',
+    tarih: '2026-12-05',
+  },
+  {
     klasor: 'papatya',
     baslik: 'Papatya',
     aciklama: '',
