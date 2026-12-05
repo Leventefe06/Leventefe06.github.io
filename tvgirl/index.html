@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>tv girl</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,11 +17,10 @@ html, body {
   background: #0A0008;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: none;
+  touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
   -webkit-text-size-adjust: 100%;
-  -webkit-tap-highlight-color: transparent;
 }
 html { position: fixed; inset: 0; }
 body {
@@ -39,36 +38,30 @@ body.running, body.record { cursor: none; }
   filter: contrast(1.06) brightness(0.99);
   font-family: Inter, "Helvetica Neue", Arial, sans-serif;
   font-weight: 400;
-  font-size: calc(var(--sw, 390px) * 0.056);
-  line-height: 1.65;
+  font-size: calc(var(--sw, 1920px) * 0.028);
+  line-height: 1.6;
   letter-spacing: 0.12em;
   color: var(--ink);
-}
-@media (orientation: landscape) {
-  #stage {
-    height: 100dvh;
-    width: min(100vw, calc(100dvh * 9 / 16));
-  }
 }
 #stage::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at center, transparent 62%, rgba(6, 0, 8, 0.46));
+  background: radial-gradient(ellipse at center, transparent 64%, rgba(6, 0, 8, 0.4));
   pointer-events: none;
   z-index: 4;
 }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-#grain { z-index: 3; pointer-events: none; opacity: 0.7; }
+#grain { z-index: 3; pointer-events: none; opacity: 0.65; }
 .text {
   position: absolute;
-  top: 16%;
+  top: 8%;
   z-index: 2;
-  max-width: 78%;
   pointer-events: none;
+  white-space: nowrap;
 }
-.text.left { left: 7%; }
-.text.right { right: 11%; left: auto; text-align: right; max-width: 72%; }
+.text.left { left: 5%; }
+.text.right { right: 5.5%; left: auto; text-align: right; }
 .text.right .line { margin-right: -0.12em; }
 .word { display: inline-block; opacity: 0; margin-right: 0.4em; }
 .word:last-child { margin-right: 0; }
@@ -77,7 +70,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  font: 400 13px Inter, "Helvetica Neue", Arial, sans-serif;
+  font: 400 15px Inter, "Helvetica Neue", Arial, sans-serif;
   letter-spacing: 0.3em;
   color: rgba(240, 232, 238, 0.26);
   pointer-events: none;
@@ -105,12 +98,12 @@ const SCRIPT = [
   { side: "left", show: 0, hold: SPLIT_AT, hide: SPLIT_AT, rows: [
     [["if", 0.3], ["i", 0.5], ["was", 0.72], ["the", 1.0], ["moon", 1.2]],
     [["would", 1.7], ["you", 1.9], ["still", 2.1]],
-    [["look", 2.35], ["for", 2.52], ["the", 2.66], ["stars?", 2.58]]
+    [["look", 2.32], ["for", 2.46], ["the", 2.56], ["stars?", 2.64]]
   ] },
   { side: "right", show: SPLIT_AT, hold: 6.7, hide: 7, rows: [
     [["only", 3.55], ["if", 3.75], ["you", 4.05]],
     [["promise", 4.35], ["me", 4.8]],
-    [["to", 5.2], ["shine", 5.5], ["forever", 5.9]]
+    [["to", 5.15], ["shine", 5.35], ["forever", 5.65]]
   ] },
   { side: "left", show: 7, hold: 10, hide: 11.2, rows: [
     [["but", 7.1], ["what", 7.35], ["if", 7.6]],
@@ -132,8 +125,8 @@ const lerp = (a, b, x) => a + (b - a) * x;
 const easeOut = x => 1 - Math.pow(1 - x, 3);
 const easeInOut = x => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
 
-let W = 1080;
-let H = 1920;
+let W = 1920;
+let H = 1080;
 let scale = 1;
 let startedAt = null;
 
@@ -204,14 +197,13 @@ function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   scene.width = Math.round(cssW * dpr);
   scene.height = Math.round(cssH * dpr);
-  W = 1080;
-  H = 1080 * (cssH / cssW);
+  W = 1920;
+  H = 1920 * (cssH / cssW);
   scale = scene.width / W;
   glowSmall.width = Math.max(1, Math.round(scene.width / 4));
   glowSmall.height = Math.max(1, Math.round(scene.height / 4));
   glowTiny.width = Math.max(1, Math.round(scene.width / 16));
   glowTiny.height = Math.max(1, Math.round(scene.height / 16));
-  window.scrollTo(0, 0);
 }
 
 function glow(strength) {
@@ -255,17 +247,17 @@ function drawStar(x, y, radius, rotation, color, alpha) {
 
 function drawStars(t, fade) {
   const cx = W / 2;
-  const cy = H * 0.54;
+  const cy = H * 0.56;
   const progress = clamp(t / 2.2);
   const e = easeOut(progress);
   const drift = Math.max(0, t - 2.2);
   const pulse = 1 + Math.sin(drift * 2.4) * 0.015;
-  const size = W * 0.2;
-  const pinkX = lerp(-W * 0.28, cx, e);
-  const blueX = lerp(W * 1.28, cx, e);
+  const size = Math.min(W, H * 1.7) * 0.155;
+  const pinkX = lerp(-W * 0.22, cx, e);
+  const blueX = lerp(W * 1.22, cx, e);
   const pinkRot = lerp(-2.4, Math.PI / 5, e) + drift * 0.05;
   const blueRot = lerp(2.9, 0, e) - drift * 0.05;
-  const trail = W * 0.14 * Math.pow(1 - progress, 1.4);
+  const trail = W * 0.1 * Math.pow(1 - progress, 1.4);
   ctx.fillStyle = "#0A0008";
   ctx.fillRect(0, 0, W, H);
   for (let i = 5; i >= 1; i--) {
@@ -287,11 +279,11 @@ function petal(length, width) {
 
 function drawStem(baseX, headX, headY, color, lean) {
   ctx.strokeStyle = color;
-  ctx.lineWidth = W * 0.012;
+  ctx.lineWidth = W * 0.007;
   ctx.lineCap = "round";
   ctx.beginPath();
   ctx.moveTo(baseX, H + 20);
-  ctx.quadraticCurveTo(baseX + lean, (H + headY) / 2 + W * 0.06, headX, headY);
+  ctx.quadraticCurveTo(baseX + lean, (H + headY) / 2 + H * 0.04, headX, headY);
   ctx.stroke();
 }
 
@@ -315,27 +307,27 @@ function scallop(radius, lobes, spin) {
 }
 
 function drawRose(x, y, t) {
-  const unit = W / 1080;
+  const unit = Math.min(W / 1920, H / 1080);
   const rings = [
-    { radius: 168, lobes: 7, spin: 0.15, fill: "#7A1848", shift: 0 },
-    { radius: 128, lobes: 6, spin: 0.85, fill: "#A02462", shift: 8 },
-    { radius: 90, lobes: 5, spin: 0.35, fill: "#C83A80", shift: 14 },
-    { radius: 58, lobes: 5, spin: 1.15, fill: "#E45A9A", shift: 18 },
-    { radius: 28, lobes: 6, spin: 0.6, fill: "#F4B0CC", shift: 20 }
+    { radius: 188, lobes: 7, spin: 0.15, fill: "#7A1848", shift: 0 },
+    { radius: 144, lobes: 6, spin: 0.85, fill: "#A02462", shift: 9 },
+    { radius: 102, lobes: 5, spin: 0.35, fill: "#C83A80", shift: 16 },
+    { radius: 66, lobes: 5, spin: 1.15, fill: "#E45A9A", shift: 20 },
+    { radius: 32, lobes: 6, spin: 0.6, fill: "#F4B0CC", shift: 22 }
   ];
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(1.12 * unit, 1.12 * unit);
+  ctx.scale(1.15 * unit, 1.15 * unit);
   ctx.rotate(Math.sin(t * 1.1) * 0.05);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  const aura = ctx.createRadialGradient(0, 0, 12, 0, 0, 210);
+  const aura = ctx.createRadialGradient(0, 0, 14, 0, 0, 240);
   aura.addColorStop(0, "rgba(255, 150, 200, 0.55)");
   aura.addColorStop(0.4, "rgba(232, 0, 136, 0.22)");
   aura.addColorStop(1, "rgba(232, 0, 136, 0)");
   ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.arc(0, 0, 210, 0, Math.PI * 2);
+  ctx.arc(0, 0, 240, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   ctx.lineJoin = "round";
@@ -347,13 +339,13 @@ function drawRose(x, y, t) {
     ctx.fillStyle = ring.fill;
     ctx.fill();
     ctx.strokeStyle = "rgba(255, 230, 240, 0.38)";
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
     ctx.restore();
   });
-  ctx.translate(-10, -16);
+  ctx.translate(-11, -18);
   ctx.strokeStyle = "rgba(255, 245, 250, 0.7)";
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
   for (let a = 0.2; a < 9.2; a += 0.14) {
     const r = 4 + a * 2.7;
@@ -364,10 +356,10 @@ function drawRose(x, y, t) {
 }
 
 function drawDaisy(x, y, t) {
-  const unit = W / 1080;
+  const unit = Math.min(W / 1920, H / 1080);
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(1.12 * unit, 1.12 * unit);
+  ctx.scale(1.15 * unit, 1.15 * unit);
   ctx.rotate(Math.sin(t * 0.9 + 1) * 0.05);
   const breathe = 1 + Math.sin(t * 1.6) * 0.012;
   const count = 14;
@@ -377,10 +369,10 @@ function drawDaisy(x, y, t) {
       ctx.rotate(((i + layer * 0.5) * Math.PI * 2) / count);
       ctx.fillStyle = layer ? "#C9C2F4" : "#F0E8EE";
       ctx.strokeStyle = "rgba(14, 8, 74, 0.28)";
-      ctx.lineWidth = 1.4;
-      const reach = (layer ? 150 : 168) * breathe;
+      ctx.lineWidth = 1.5;
+      const reach = (layer ? 168 : 188) * breathe;
       ctx.beginPath();
-      ctx.ellipse(0, -(reach + 40) / 2, 19, (reach - 40) / 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -(reach + 44) / 2, 21, (reach - 44) / 2, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
@@ -388,7 +380,7 @@ function drawDaisy(x, y, t) {
   }
   ctx.fillStyle = "#14096B";
   ctx.beginPath();
-  ctx.arc(0, 0, 50, 0, Math.PI * 2);
+  ctx.arc(0, 0, 56, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = "rgba(240, 232, 238, 0.35)";
   ctx.lineWidth = 2;
@@ -396,9 +388,9 @@ function drawDaisy(x, y, t) {
   ctx.fillStyle = "rgba(240, 232, 238, 0.65)";
   for (let i = 0; i < 24; i++) {
     const a = i * 2.399;
-    const r = 4 + Math.sqrt(i) * 8.8;
+    const r = 5 + Math.sqrt(i) * 9.6;
     ctx.beginPath();
-    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.2, 0, Math.PI * 2);
+    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.4, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -409,28 +401,28 @@ function drawHalf(x0, light, edge, flowerX, drawFlower, stemColor, t, drift, pha
   ctx.beginPath();
   ctx.rect(x0, 0, W / 2, H);
   ctx.clip();
-  const headBase = H * 0.16 + W * 0.694;
-  const gradient = ctx.createRadialGradient(flowerX, headBase, W * 0.04, flowerX, headBase, W * 0.72);
+  const headBase = H * 0.62;
+  const gradient = ctx.createRadialGradient(flowerX, headBase, W * 0.04, flowerX, headBase, W * 0.48);
   gradient.addColorStop(0, light);
   gradient.addColorStop(1, edge);
   ctx.fillStyle = gradient;
   ctx.fillRect(x0, 0, W / 2, H);
   const sway = Math.sin(t * 1.2 + phase);
-  const headX = flowerX + drift + sway * W * 0.012;
-  const headY = headBase + Math.cos(t * 1.2 + phase) * 6;
-  drawStem(flowerX + drift * 0.5, headX, headY, stemColor, sway * W * 0.028);
-  drawLeaf(flowerX + drift * 0.6 + 8, headY + W * 0.34, -0.9 + sway * 0.04, W * 0.15, stemColor);
-  drawLeaf(flowerX + drift * 0.6 - 8, headY + W * 0.26, 0.95 + sway * 0.04, W * 0.13, stemColor);
+  const headX = flowerX + drift + sway * W * 0.008;
+  const headY = headBase + Math.cos(t * 1.2 + phase) * 5;
+  drawStem(flowerX + drift * 0.5, headX, headY, stemColor, sway * W * 0.02);
+  drawLeaf(flowerX + drift * 0.6 + 12, headY + H * 0.30, -0.95 + sway * 0.04, W * 0.085, stemColor);
+  drawLeaf(flowerX + drift * 0.6 - 14, headY + H * 0.23, 1.05 + sway * 0.04, W * 0.075, stemColor);
   drawFlower(headX, headY, t);
   ctx.restore();
 }
 
 function drawSplit(t) {
-  const drift = easeInOut(clamp((t - 7) / 3)) * W * 0.04;
+  const drift = easeInOut(clamp((t - 7) / 3)) * W * 0.035;
   drawHalf(0, DUST_PINK, "#AA3270", W * 0.25, drawRose, "#4A102C", t, drift, 0);
   drawHalf(W / 2, DUST_BLUE, "#3A31AE", W * 0.75, drawDaisy, "#0E0848", t, -drift, 1.7);
   ctx.fillStyle = "#0A0008";
-  ctx.fillRect(W / 2 - 1.5, 0, 3, H);
+  ctx.fillRect(W / 2 - 2, 0, 4, H);
   glow(0.08);
 }
 
@@ -474,16 +466,12 @@ function start() {
   if (startedAt === null) begin();
 }
 
-function onPointer(event) {
-  event.preventDefault();
-  start();
-}
-
 const recording = new URLSearchParams(location.search).has("kayit");
 
-document.addEventListener("pointerdown", onPointer, { passive: false });
-document.addEventListener("touchmove", event => event.preventDefault(), { passive: false });
-document.addEventListener("gesturestart", event => event.preventDefault());
+document.addEventListener("pointerdown", event => {
+  event.preventDefault();
+  start();
+}, { passive: false });
 document.addEventListener("keydown", event => {
   if (event.code === "Space" || event.key === "Enter") {
     event.preventDefault();
@@ -493,7 +481,6 @@ document.addEventListener("keydown", event => {
   }
 });
 window.addEventListener("resize", resize);
-if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
 
 if (recording) {
   document.body.classList.add("record");
