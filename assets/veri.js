@@ -21,7 +21,7 @@ const PROFIL = {
 const KODLAR = [
   {
     klasor: 'orumcek-zambagi',
-    baslik: 'kırmızı örümcek zambağı 🥀',
+    baslik: 'kırmızı örümcek zambağı 🌺',
     aciklama: 'kırmızı örümcek zambağı buketi gece mavisi fonda açılıyor.',
     tarih: '2026-12-09',
   },
