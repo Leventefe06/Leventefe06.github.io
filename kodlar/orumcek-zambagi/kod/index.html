@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>kırmızı örümcek zambağı 🥀</title>
+<meta name="description" content="kırmızı örümcek zambağı buketi gece mavisi fonda açılıyor.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="/kodlar/orumcek-zambagi/kod/">
+<meta property="og:title" content="kırmızı örümcek zambağı 🥀">
+<meta property="og:description" content="kırmızı örümcek zambağı buketi gece mavisi fonda açılıyor.">
+<meta property="og:image" content="https://leventefe06.github.io/assets/og.jpg">
+<link rel="stylesheet" href="/assets/stil.css">
+<link rel="stylesheet" href="/assets/kod.css">
+<style>
+  .kod-bilgi p.aciklama { margin: 4px 0 0; font: 13.5px/1.45 var(--sans); color: #b3b3b3; }
+  .adimlar { margin: 0; padding: 14px 16px 0; max-width: 68ch; color: #c8c8c8; font-size: 14px; line-height: 1.55; }
+  .adimlar ol { margin: 0; padding-left: 1.25em; }
+  .adimlar li { margin: 7px 0; }
+  @media (min-width: 720px) {
+    .adimlar { padding: 18px 28px 0; }
+  }
+</style>
+</head>
+<body class="kod-sayfasi">
+<header class="kod-bas">
+  <a class="geri" id="geri" href="/">kodlar</a>
+  <div class="kod-bilgi">
+    <h1 id="baslik">kırmızı örümcek zambağı 🥀</h1>
+    <p class="aciklama">kırmızı örümcek zambağı buketi gece mavisi fonda açılıyor.</p>
+    <p id="dosya">index.html</p>
+  </div>
+  <div class="kod-eylemler">
+    <button class="eylem birincil" id="kopyala" type="button" disabled>kopyala</button>
+    <a class="eylem" id="indir" href="/kodlar/orumcek-zambagi/index.html" download="orumcek-zambagi.html">indir</a>
+    <a class="eylem" id="izle" href="/kodlar/orumcek-zambagi/">canlı izle</a>
+  </div>
+</header>
+<ol class="adimlar">
+  <li>index.html olarak kaydet</li>
+  <li>çift tıkla, Chrome'da açılır</li>
+  <li>F tam ekran, Boşluk baştan</li>
+</ol>
+<pre class="kod-kutu"><code id="kod">yükleniyor…</code></pre>
+<script src="/assets/ikonlar.js"></script>
+<script src="/assets/vurgu.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  $('geri').innerHTML = ikon('geri', 16) + '<span>kodlar</span>';
+  const kopyalaYazi = ikon('kopyala', 14) + '<span>kopyala</span>';
+  $('kopyala').innerHTML = kopyalaYazi;
+  $('indir').innerHTML = ikon('indir', 14) + '<span>indir</span>';
+  $('izle').innerHTML = ikon('oynat', 14) + '<span>canlı izle</span>';
+
+  let metin = '';
+  fetch('/kodlar/orumcek-zambagi/index.html')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    .then(t => {
+      metin = t;
+      const satir = Vurgu.satirlar(t.replace(/\r\n/g, '\n').replace(/\n$/, ''));
+      $('dosya').textContent = 'index.html · ' + satir.length + ' satır · ' + Math.round(new Blob([t]).size / 1024) + ' KB';
+      $('kod').innerHTML = satir.map(s => '<span class="satir">' + (s || ' ') + '</span>').join('');
+      $('kopyala').disabled = false;
+    })
+    .catch(() => { $('kod').textContent = 'kod yüklenemedi. sayfayı yenilemeyi dene.'; });
+
+  function yedekKopyala(t) {
+    const a = document.createElement('textarea');
+    a.value = t; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
+    document.body.appendChild(a); a.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+    a.remove(); return ok;
+  }
+
+  let zaman;
+  $('kopyala').addEventListener('click', async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(metin); ok = true; } catch (e) { ok = yedekKopyala(metin); }
+    $('kopyala').innerHTML = ok ? ikon('tamam', 14) + '<span>kopyalandı</span>' : '<span>kopyalanamadı</span>';
+    $('kopyala').classList.toggle('tamam', ok);
+    clearTimeout(zaman);
+    zaman = setTimeout(() => { $('kopyala').innerHTML = kopyalaYazi; $('kopyala').classList.remove('tamam'); }, 1800);
+  });
+})();
+</script>
+</body>
+</html>
