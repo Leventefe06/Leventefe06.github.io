@@ -20,6 +20,12 @@ const PROFIL = {
 //   kodlar/<klasor>/kod/index.html -> "Kodu gör" sayfası (başka bir klasörden kopyala, değiştirme)
 const KODLAR = [
   {
+    klasor: 'manolya',
+    baslik: 'manolya 🌸',
+    aciklama: 'manolya buketi, sağdan ve soldan gelen dallarla.',
+    tarih: '2026-12-16',
+  },
+  {
     klasor: 'orumcek-zambagi',
     baslik: 'kırmızı örümcek zambağı 🌺',
     aciklama: 'kırmızı örümcek zambağı buketi gece mavisi fonda açılıyor.',
