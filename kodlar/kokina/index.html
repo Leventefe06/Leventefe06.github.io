@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kokina buketi</title>
+<style>
+  html,body{margin:0;height:100%;background:#07090a;overflow:hidden;cursor:none}
+  canvas#c{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* =====================================================================
+   KOKINA BUKETI  -  cizim (ilustrasyon) tarzi 2D kokina buketi
+   Sayfa kendiliginden baslar. Tikla / BOSLUK = bastan oynat. F = tam ekran.
+   ?isim=Elif  -> buketin altinda ince beyaz harflerle isim belirir.
+   Zamanlama: 0-1.6 sn saplar uzar | 1-5.5 sn dallar ve yapraklar acilir |
+              2.4-7.6 sn kirmizi meyveler dalga dalga belirir | ~8 sn tam acik |
+              sonra hafif salinim + isik tozlari.
+   ===================================================================== */
+
+/* ---------- AYARLAR ---------- */
+const BLOOM_END = 8.0;            // tam acilma zamani (sn)
+const DAL_SAYISI = 27;            // buketteki ana dal sayisi
+const MEYVE_SALKIMI = 21;         // kirmizi meyve salkimi sayisi
+const TOZ_SAYISI = 70;            // isik tozu sayisi
+const SALINIM = 1.0;             // sallanma miktari (0 = kapali)
+const KURDELE = true;             // alttaki kirmizi kurdele
+
+/* ---------- yardimcilar ---------- */
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+const smoother=x=>{x=clamp(x);return x*x*x*(x*(x*6-15)+10)};
+const easeOut=x=>1-Math.pow(1-clamp(x),3);
+const easeOutBack=(x,c1=1.4)=>{x=clamp(x);const c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2)};
+function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+const D=Math.PI/180;
+const hex=h=>{const n=parseInt(h.slice(1),16);return [n>>16,(n>>8)&255,n&255]};
+const mix=(a,b,t)=>{const A=hex(a),B=hex(b);return "rgb("+A.map((v,i)=>Math.round(lerp(v,B[i],t))).join(",")+")"};
+const rgba=(h,a)=>{const A=hex(h);return "rgba("+A.join(",")+","+a+")"};
+
+const cv=document.getElementById("c"), ctx=cv.getContext("2d");
+let VW=0,VH=0,DPR=1;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  VW=window.innerWidth;VH=window.innerHeight;
+  cv.width=Math.round(VW*DPR);cv.height=Math.round(VH*DPR);
+}
+addEventListener("resize",resize);resize();
+
+/* ---------- buket duzeni (tasarim alani 1080x1920) ---------- */
+const TIE={x:540,y:1212};
+const STEM_END=1700;
+const CX=540, CY=760, RX=440, RY=400;   // yaprak kubbesi
+const q=new URLSearchParams(location.search);
+const ISIM=(q.get("isim")||q.get("text")||"").trim().slice(0,40);
+
+function bez(p0,p1,p2,p3,n){const o=[];for(let i=0;i<=n;i++){const u=i/n,m=1-u;
+  o.push([m*m*m*p0[0]+3*m*m*u*p1[0]+3*m*u*u*p2[0]+u*u*u*p3[0], m*m*m*p0[1]+3*m*m*u*p1[1]+3*m*u*u*p2[1]+u*u*u*p3[1]])}return o}
+function ptOn(pts,f){const n=pts.length-1;const x=clamp(f)*n;const i=Math.min(n-1,Math.floor(x));const t=x-i;return[lerp(pts[i][0],pts[i+1][0],t),lerp(pts[i][1],pts[i+1][1],t)]}
+function tanOn(pts,f){const a=ptOn(pts,Math.max(0,f-0.02)),b=ptOn(pts,Math.min(1,f+0.02));return Math.atan2(b[1]-a[1],b[0]-a[0])}
+function strokePts(pts,upto,w,col){
+  const n=Math.max(1,Math.floor((pts.length-1)*upto));
+  ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle=col;ctx.lineWidth=w;
+  ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+  for(let i=1;i<=n;i++)ctx.lineTo(pts[i][0],pts[i][1]);
+  const e=ptOn(pts,upto);ctx.lineTo(e[0],e[1]);ctx.stroke();
+}
+
+/* ---------- dallar + yapraklar (uretim) ----------
+   Elde baglanmis buket silueti: baglama noktasindan yelpaze gibi acilan, farkli
+   boylarda ve acilarda dallar; ustte ve ust yanlarda daha uzun, havadar ince
+   filizler; ortada dolgun govde; dis kenarlar duzensiz (kure degil). */
+// katman: 0 arka (koyu), 1 orta, 2 on (canli)
+const LAYERS=[
+  {tone:0.0, d0:0.55, n:11, lm:1.06},
+  {tone:0.5, d0:0.85, n:11, lm:0.97},
+  {tone:1.0, d0:1.2,  n:8,  lm:0.80},
+];
+// siluet profili: aciya gore dal boyu carpani (elle ayarlanmis duzensiz kenar)
+const PROFILE=[[-86,0.70],[-76,0.80],[-66,0.70],[-57,0.93],[-47,0.86],[-38,1.05],[-28,0.95],[-19,1.12],
+  [-9,1.02],[0,1.15],[9,1.06],[18,1.17],[28,0.97],[37,1.08],[47,0.88],[56,0.95],[66,0.76],[76,0.82],[86,0.70]];
+function prof(th){
+  for(let i=0;i<PROFILE.length-1;i++){const [a,v]=PROFILE[i],[b,w]=PROFILE[i+1];
+    if(th>=a&&th<=b){const t=(th-a)/(b-a);return lerp(v,w,t*t*(3-2*t))}}
+  return 0.62;
+}
+const BRANCHES=[], TWIGS=[], LEAVES=[];
+let low;
+(()=>{
+  const R=rng(1234);
+  const leaf=(x,y,ang,size,d,u,li,tone)=>LEAVES.push({x,y,a:ang,L:size,w:size*(0.19+R()*0.035),
+    layer:li,tone:tone===undefined?LAYERS[li].tone:tone,u,d,seed:R()*6.28,r:R()});
+  LAYERS.forEach((L,li)=>{
+    for(let i=0;i<L.n;i++){
+      const f=L.n===1?0.5:(i+0.5)/L.n;
+      const th=lerp(-74,74,f)+(R()-0.5)*9 + (li-1)*2.5;     // 0 = yukari, derece
+      const edge=Math.abs(th)/82;
+      const airy=li===0&&R()<0.45;                            // arkada havadar uzun filizler
+      const len=770*prof(th)*(0.92+R()*0.12)*L.lm*(airy?1.1:1);
+      const bend=(R()-0.5)*60 + Math.sign(th)*edge*36;
+      const ox=(R()-0.5)*14;
+      const sx=TIE.x+ox, sy=TIE.y-6;
+      const a=th*D;
+      const ex=sx+Math.sin(a)*len, ey=sy-Math.cos(a)*len;
+      const mx=sx+Math.sin(a)*len*0.5+Math.cos(a)*bend, my=sy-Math.cos(a)*len*0.5+Math.sin(a)*bend;
+      const pts=bez([sx,sy],[sx+Math.sin(a)*len*0.32,sy-Math.cos(a)*len*0.32],[mx,my],[ex,ey],30);
+      const br={layer:li,th,pts,d0:L.d0+R()*0.35+edge*0.25,dur:1.5,tone:L.tone,seed:R()*6.28};
+      BRANCHES.push(br);
+      // ana dal uzerinde: duzensiz araliklarla, dal boyunca one dogru acilan sivri yapraklar
+      let u=0.24+R()*0.06, side=R()<0.5?-1:1;
+      while(u<0.94){
+        const [px,py]=ptOn(pts,u);const ta=tanOn(pts,u);
+        const spread=(22+R()*34)*D;
+        const size=(112-u*26)*(0.8+R()*0.38)*(li===0?1.04:1);
+        leaf(px,py,ta+side*spread,size,br.d0+br.dur*u*0.85,u,li);
+        if(R()<0.3) leaf(px,py,ta+side*(55+R()*25)*D,size*0.78,br.d0+br.dur*u*0.85+0.1,u,li);
+        side=-side; if(R()<0.25) side=-side;
+        u+=0.05+R()*0.05;
+      }
+      // uc yapragi: dalin devaminda, tam sivri uc
+      const [tx,ty]=ptOn(pts,1);const ta=tanOn(pts,1);
+      leaf(tx-Math.cos(ta)*10,ty-Math.sin(ta)*10,ta+(R()-0.5)*0.25,(airy?118:100)*(0.85+R()*0.3),br.d0+br.dur*0.9,1,li);
+      // kisa yan dallar (dolgunluk) - uclarinda yaprak demetleri
+      for(const su of [0.38,0.58,0.78]){
+        if(R()<(airy?0.45:0.18)) continue;
+        const [bx,by]=ptOn(pts,su);const ba=tanOn(pts,su);
+        const sd=R()<0.5?-1:1;
+        const tw=ba+sd*(32+R()*28)*D;
+        const tl=(110+R()*80)*(1-su*0.3);
+        const tp=bez([bx,by],[bx+Math.cos(tw)*tl*0.5,by+Math.sin(tw)*tl*0.5],[bx+Math.cos(tw)*tl*0.8,by+Math.sin(tw)*tl*0.8],[bx+Math.cos(tw)*tl,by+Math.sin(tw)*tl],10);
+        const td=br.d0+br.dur*su+0.15;
+        TWIGS.push({pts:tp,d0:td,dur:0.7,tone:L.tone,layer:li});
+        const n=4+Math.floor(R()*3);
+        for(let k=0;k<n;k++){
+          const uu=0.3+R()*0.7;
+          const [px,py]=ptOn(tp,uu);const t2=tanOn(tp,uu);
+          const s2=R()<0.5?-1:1;
+          const size=(96-uu*16)*(0.75+R()*0.4);
+          leaf(px,py,t2+s2*(18+R()*40)*D,size,td+uu*0.5,su,li);
+        }
+        const [qx,qy]=ptOn(tp,1);
+        leaf(qx,qy,tanOn(tp,1)+(R()-0.5)*0.3,86*(0.85+R()*0.3),td+0.6,su,li);
+      }
+    }
+  });
+  // govdenin ic bosluklarini dolduran kucuk yapraklar (siluetin icinde kalir)
+  for(let i=0;i<150;i++){
+    const th=lerp(-80,80,R());
+    const a=th*D;
+    const rr=0.3+Math.sqrt(R())*0.6;
+    const len=770*prof(th)*rr;
+    const x=TIE.x+Math.sin(a)*len+(R()-0.5)*30, y=TIE.y-Math.cos(a)*len;
+    if(y>TIE.y-90) continue;
+    const li=R()<0.5?1:2;
+    const out=Math.atan2(y-TIE.y,x-TIE.x)+(R()-0.5)*1.1;
+    const size=74+R()*36;
+    leaf(x,y,out,size,1.3+rr*1.7+R()*0.8,0.5,li);
+  }
+  // baglama noktasinin hemen ustunde, yelpazenin alt kismini orten yapraklar
+  for(let i=0;i<26;i++){
+    const th=lerp(-70,70,R()), a=th*D;
+    const len=150+R()*170;
+    const x=TIE.x+Math.sin(a)*len, y=TIE.y-Math.cos(a)*len-10;
+    const li=R()<0.5?1:2;
+    leaf(x,y,a-Math.PI/2+(R()-0.5)*0.9+(Math.sign(th)*0.3),80+R()*30,1.2+R()*0.9,0.3,li);
+  }
+  // yanlarda kurdele hizasina / altina sarkan yapraklari ayikla: buket bele dogru daralsin
+low=(l)=>{const mx=l.x+Math.cos(l.a)*l.L*0.55, my=l.y+Math.sin(l.a)*l.L*0.55;
+    const lim=TIE.y-10-Math.pow(Math.min(1,Math.abs(mx-TIE.x)/420),1.3)*250;
+    const tip=l.y+Math.sin(l.a)*l.L;
+    return (my>lim) || (tip>TIE.y+10);};
+  for(let i=LEAVES.length-1;i>=0;i--) if(low(LEAVES[i])) LEAVES.splice(i,1);
+  LEAVES.sort((p,q2)=>q2.y-p.y);
+})();
+
+/* ---------- meyve salkimlari ---------- */
+const CLUSTERS=[];
+(()=>{
+  const R=rng(77);
+  // [aci, yaricap orani]: siluetin icinde, duzensiz dagilim
+  const spots=[
+    [0,0.50],
+    [-34,0.55],[6,0.80],[36,0.52],
+    [-60,0.55],[-20,0.45],[22,0.40],[62,0.55],
+    [-40,0.42],[-12,0.20],[16,0.24],[44,0.44],
+    [-70,0.78],[70,0.80],[-24,0.84],[26,0.86],
+    [-58,0.46],[58,0.44],[2,0.14],[-50,0.76],[52,0.74],
+  ].slice(0,MEYVE_SALKIMI);
+  for(const [th,rr] of spots){
+      const a=th*D, len=770*prof(th)*rr;
+      const x=TIE.x+Math.sin(a)*len+(R()-0.5)*22; let y=TIE.y-Math.cos(a)*len+(R()-0.5)*22;
+      y=Math.min(y,TIE.y-70-170*Math.min(1,Math.abs(th)/70));
+      const s=(0.9+R()*0.18)*(rr>0.4&&rr<0.7?1.06:1)*(rr>0.8?0.92:1);
+      const nb=10+Math.floor(R()*5);
+      const berries=[];
+      const place=[[0,0]];
+      for(let k=0;k<6;k++){const aa=k/6*Math.PI*2+R()*0.3;place.push([Math.cos(aa)*1.8,Math.sin(aa)*1.6])}
+      for(let k=0;k<10;k++){const aa=k/10*Math.PI*2+0.3+R()*0.2;place.push([Math.cos(aa)*3.3,Math.sin(aa)*2.95])}
+      const rad=18.5*s;
+      for(let k=0;k<Math.min(nb,place.length);k++){
+        berries.push({dx:place[k][0]*rad+(R()-0.5)*4,dy:place[k][1]*rad+(R()-0.5)*4,r:rad*(0.9+R()*0.18),d:R()*0.35,hue:R()});
+      }
+      berries.sort((p,q2)=>p.dy-q2.dy);
+      CLUSTERS.push({x,y,s,berries,d:2.4+rr*3.2+R()*0.3,seed:R()*6.28});
+  }
+})();
+// dis kenara dogru uzanan sivri kokina yapraklari (dikenli, duzensiz siluet)
+const SPIKES=[];
+(()=>{const R=rng(808);
+  const n=34;
+  for(let i=0;i<n;i++){
+    const th=lerp(-78,78,i/(n-1))+(R()-0.5)*5;
+    const a=th*D;
+    const rr=0.82+R()*0.1;
+    const len=770*prof(th)*rr;
+    const ex=TIE.x+Math.sin(a)*len, ey=TIE.y-Math.cos(a)*len;
+    if(ey>TIE.y-110) continue;
+    const size=(112+R()*44)*(Math.abs(th)<30?1.08:1);
+    SPIKES.push({x:ex,y:ey,a:a-Math.PI/2+(R()-0.5)*0.4,L:size,w:size*0.19,layer:i%3===0?0:1,tone:i%3===0?0.15:0.6,u:1,d:1.6+rr*1.2+R()*0.9,seed:R()*6.28,r:R()});
+  }
+})();
+// salkimlarin onune tasan birkac yaprak (meyveler yapraklarin arasina gomulu gorunsun)
+const FRONT=[];
+(()=>{const R=rng(555);
+  for(const c of CLUSTERS){
+    const n=1+Math.floor(R()*2);
+    for(let k=0;k<n;k++){
+      const side=R()<0.5?-1:1;
+      const x=c.x+side*(60+R()*22)*c.s, y=c.y+(60+R()*22)*c.s;
+      const ang=-Math.PI/2 + side*(0.7+R()*0.6);
+      const size=(76+R()*26);
+      FRONT.push({x,y,a:ang,L:size,w:size*0.2,layer:2,tone:1,u:0.5,d:c.d-0.6+R()*0.3,seed:R()*6.28,r:R()});
+    }
+  }
+})();
+
+for(let i=FRONT.length-1;i>=0;i--) if(low(FRONT[i])) FRONT.splice(i,1);
+// bele dogru inen alt yapraklar: buket kurdeleye dogru daralarak kapansin
+(()=>{const R=rng(313);
+  for(let i=0;i<46;i++){
+    const th=lerp(-62,62,R()), a=th*D;
+    const len=40+Math.pow(R(),0.8)*300;
+    const x=TIE.x+Math.sin(a)*len*0.9, y=TIE.y-Math.cos(a)*len-6;
+    const li=R()<0.35?0:(R()<0.6?1:2);
+    const dir=a-Math.PI/2+(R()-0.5)*0.8+Math.sign(th)*0.25+(R()<0.3?Math.PI:0)*0;   // yelpaze yonu
+    const size=70+R()*34;
+    const l={x,y,a:dir,L:size,w:size*(0.19+R()*0.03),layer:li,tone:LAYERS[li].tone,u:0.3,d:1.1+R()*1.0+len/400,seed:R()*6.28,r:R()};
+    if(!low(l)) LEAVES.push(l);
+  }
+  LEAVES.sort((p,q2)=>q2.y-p.y);
+})();
+
+/* ---------- alt saplar ---------- */
+// baglama noktasinda dar bel; kurdelenin altinda hafifce disari acilir; uclar farkli boyda kesilmis
+const STEMS=[];
+(()=>{const R=rng(9);
+  const n=13;
+  const cuts=[0,34,-22,52,12,40,-34,26,-10,58,-18,44,6];
+  for(let i=0;i<n;i++){
+    const f=i/(n-1)-0.5;
+    const ex=f*176+(R()-0.5)*9;
+    const tx=f*30;
+    const end=STEM_END+cuts[i]+(R()-0.5)*8;
+    const bend=(R()-0.5)*10;
+    const pts=bez([TIE.x+ex,end],[TIE.x+ex*0.92+bend,end-200],[TIE.x+tx+ex*0.10,TIE.y+170],[TIE.x+tx,TIE.y+4],18);
+    STEMS.push({pts,w:10+R()*3.5,d0:i*0.025,end,ex});
+  }
+  STEMS.sort((p,q2)=>Math.abs(q2.ex)-Math.abs(p.ex));   // kenardakiler arkada
+})();
+
+// dallarin gorunebilecegi alt sinir: bele dogru daralan V bicimli buket alti
+const BL=x=>TIE.y-40-Math.pow(Math.min(1,Math.abs(x-TIE.x)/430),1.2)*250;
+/* ---------- yaprak cizimi ---------- */
+function leafColors(tone,r){
+  // tone 0 arka koyu .. 1 on canli
+  const base=mix("#0f3322","#2a7d47",tone), light=mix("#1c5233","#4fae63",tone), dark=mix("#082014","#17492b",tone);
+  const v=(r-0.5)*0.12;
+  return {base:mix(base,v>0?"#3d9a57":"#061a11",Math.abs(v)),light,dark,edge:mix("#04140c","#0c2c1b",tone)};
+}
+function drawLeaf(l,t,pass){
+  const g=easeOut((t-l.d)/0.95); if(g<=0.002) return;
+  const flut=1.6*Math.sin(t*0.8+l.seed)*smooth(6,8,t)*SALINIM;
+  const grow=g;
+  ctx.save();ctx.translate(l.x,l.y);ctx.rotate(l.a+flut*D);
+  ctx.scale(grow,grow*(0.35+0.65*grow));
+  ctx.globalAlpha=smooth(0,0.3,g);
+  const L=l.L,w=l.w,c=leafColors(l.tone,l.r);
+  // kokina yapragi (Ruscus kladotu): ince, sert, mizrak bicimli; ucu igne gibi sivri dikenli
+  const path=()=>{ctx.beginPath();ctx.moveTo(0,0);
+    ctx.bezierCurveTo(L*0.10,-w*0.80,L*0.24,-w*1.0,L*0.40,-w*0.98);
+    ctx.bezierCurveTo(L*0.62,-w*0.92,L*0.82,-w*0.52,L*0.985,-w*0.07);
+    ctx.lineTo(L*1.10,0);                                   // minik diken uc
+    ctx.lineTo(L*0.985,w*0.07);
+    ctx.bezierCurveTo(L*0.82,w*0.52,L*0.62,w*0.92,L*0.40,w*0.98);
+    ctx.bezierCurveTo(L*0.24,w*1.0,L*0.10,w*0.80,0,0);ctx.closePath()};
+  const gr=ctx.createLinearGradient(0,-w,L*0.6,w);
+  gr.addColorStop(0,c.light);gr.addColorStop(0.45,c.base);gr.addColorStop(1,c.dark);
+  path();ctx.fillStyle=gr;ctx.fill();
+  ctx.lineJoin="miter";ctx.miterLimit=6;ctx.strokeStyle=c.edge;ctx.lineWidth=2.2;ctx.stroke();
+  ctx.save();path();ctx.clip();
+  // orta damar ve ince yan damarlar
+  ctx.strokeStyle=rgba(l.tone>0.6?"#9fe0a8":"#6fbf85",0.22+0.1*l.tone);ctx.lineWidth=1.8;
+  ctx.beginPath();ctx.moveTo(L*0.06,0);ctx.quadraticCurveTo(L*0.5,-w*0.05,L*0.95,0);ctx.stroke();
+  ctx.strokeStyle=rgba("#bff0c8",0.10+0.06*l.tone);ctx.lineWidth=1.2;
+  for(let k=1;k<=3;k++){const u=k*0.22;
+    ctx.beginPath();ctx.moveTo(L*u,0);ctx.quadraticCurveTo(L*(u+0.14),-w*0.4,L*(u+0.30),-w*0.66);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(L*u,0);ctx.quadraticCurveTo(L*(u+0.14),w*0.4,L*(u+0.30),w*0.66);ctx.stroke();}
+  // ust kenarda parlaklik
+  const hl=ctx.createLinearGradient(0,-w,0,w*0.1);hl.addColorStop(0,rgba("#d8ffdc",0.16+0.12*l.tone));hl.addColorStop(1,rgba("#d8ffdc",0));
+  ctx.fillStyle=hl;ctx.fillRect(0,-w*1.2,L,w*1.2);
+  ctx.restore();
+  ctx.restore();ctx.globalAlpha=1;
+}
+
+function drawBranch(b,t,w){
+  const g=easeOut((t-b.d0)/b.dur); if(g<=0.002) return;
+  const col=mix("#12301f","#245a35",b.tone);
+  w=w||1;
+  ctx.save();ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(1080,0);ctx.lineTo(1080,BL(1080));
+  for(let x=1080;x>=0;x-=20)ctx.lineTo(x,BL(x));ctx.closePath();ctx.clip();
+  strokePts(b.pts,g,(6.5+b.tone*1.5)*w,mix("#08190f","#12301f",b.tone));
+  strokePts(b.pts,g,(3.6+b.tone)*w,col);
+  ctx.restore();
+}
+
+/* ---------- meyve cizimi ---------- */
+function drawBerry(x,y,r,hue){
+  // yumusak kirmizi isima
+  const glow=ctx.createRadialGradient(x,y,r*0.6,x,y,r*2.1);
+  glow.addColorStop(0,"rgba(230,40,50,0.22)");glow.addColorStop(1,"rgba(230,40,50,0)");
+  ctx.fillStyle=glow;ctx.beginPath();ctx.arc(x,y,r*2.1,0,7);ctx.fill();
+  const g=ctx.createRadialGradient(x-r*0.35,y-r*0.38,r*0.08,x,y,r*1.05);
+  g.addColorStop(0,hue>0.5?"#ff7a70":"#ff6a62");
+  g.addColorStop(0.28,"#ef2f36");
+  g.addColorStop(0.7,"#c4121f");
+  g.addColorStop(1,"#6e0812");
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+  ctx.strokeStyle="rgba(60,4,10,0.55)";ctx.lineWidth=1.6;ctx.stroke();
+  // parlak nokta
+  ctx.fillStyle="rgba(255,240,235,0.85)";ctx.beginPath();ctx.ellipse(x-r*0.36,y-r*0.4,r*0.24,r*0.15,-0.7,0,7);ctx.fill();
+  ctx.fillStyle="rgba(255,200,190,0.25)";ctx.beginPath();ctx.ellipse(x+r*0.3,y+r*0.38,r*0.3,r*0.12,0.6,0,7);ctx.fill();
+}
+function drawCluster(c,t){
+  const base=easeOut((t-c.d)/0.9); if(base<=0.002) return;
+  ctx.save();
+  // salkim sapi
+  ctx.globalAlpha=clamp(base);
+  ctx.strokeStyle="#2d5a34";ctx.lineWidth=3;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(c.x,c.y+40*c.s);ctx.lineTo(c.x+4,c.y);ctx.stroke();
+  for(const b of c.berries){
+    const s=easeOut((t-c.d-b.d)/0.8); if(s<=0.002) continue;
+    ctx.save();ctx.translate(c.x+b.dx,c.y+b.dy);ctx.scale(s,s);
+    drawBerry(0,0,b.r,b.hue);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/* ---------- saplar + kurdele ---------- */
+function drawStems(t){
+  for(const st of STEMS){
+    const g=easeOut((t-st.d0)/1.3); if(g<=0.002) continue;
+    // sap asagidan yukari uzar: alt uc sabit, ust uc yukselir -> cizimi tersten yapalim
+    const pts=st.pts.slice().reverse();
+    strokePts(pts,g,st.w+4,"#0a2014");
+    const gr=ctx.createLinearGradient(0,TIE.y,0,STEM_END);gr.addColorStop(0,"#2f6a3e");gr.addColorStop(0.6,"#245434");gr.addColorStop(1,"#1a3f28");
+    strokePts(pts,g,st.w,gr);
+    ctx.globalAlpha=.3;strokePts(pts.map(p=>[p[0]-st.w*0.25,p[1]]),g,st.w*0.22,"#9cc48c");ctx.globalAlpha=1;
+  }
+  const ge=easeOut((t-1.25)/0.3);
+  if(ge>0){ctx.globalAlpha=ge;for(const st of STEMS){const p=st.pts[0];ctx.fillStyle="#b9cf8e";ctx.beginPath();ctx.ellipse(p[0],p[1]+1,st.w*0.5,st.w*0.22,st.ex*0.004,0,7);ctx.fill()}ctx.globalAlpha=1}
+}
+function drawRibbon(t){
+  if(!KURDELE) return;
+  const g=smoother((t-1.4)/1.1); if(g<=0.001) return;
+  const y0=TIE.y+8;
+  // saplarin uzerine dusen yumusak golge (kurdele demetin uzerinde dursun)
+  ctx.save();
+  const sh=ctx.createRadialGradient(TIE.x,y0+16,10,TIE.x,y0+16,150);
+  sh.addColorStop(0,"rgba(0,0,0,"+(0.55*g).toFixed(3)+")");sh.addColorStop(0.55,"rgba(0,0,0,"+(0.28*g).toFixed(3)+")");sh.addColorStop(1,"rgba(0,0,0,0)");
+  ctx.fillStyle=sh;ctx.beginPath();ctx.ellipse(TIE.x,y0+18,150*lerp(0.4,1,g),95,0,0,7);ctx.fill();
+  ctx.restore();
+
+  ctx.save();ctx.translate(TIE.x,y0);ctx.globalAlpha=smooth(0,0.6,g);
+  const tail=(x0,x1,len,w,ph)=>{
+    const dx=x1+Math.sin(t*1.1+ph)*7*smooth(6,8,t);
+    const gt=ctx.createLinearGradient(0,0,0,len);gt.addColorStop(0,"#a9101d");gt.addColorStop(0.45,"#d4232f");gt.addColorStop(1,"#860b16");
+    ctx.fillStyle=gt;ctx.beginPath();ctx.moveTo(x0-13,6);
+    ctx.bezierCurveTo(x0-18,len*0.4,dx-w*0.5-6,len*0.55,dx-w*0.5,len);
+    ctx.lineTo(dx,len-28);ctx.lineTo(dx+w*0.5,len);
+    ctx.bezierCurveTo(dx+w*0.5-6,len*0.55,x0+18,len*0.4,x0+13,6);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(70,4,10,.45)";ctx.lineWidth=2;ctx.stroke();
+    ctx.strokeStyle="rgba(255,170,170,.22)";ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(x0-3,14);ctx.quadraticCurveTo(dx-w*0.2,len*0.55,dx-w*0.18,len-20);ctx.stroke();
+  };
+  ctx.save();ctx.scale(1,lerp(0.25,1,easeOut(g)));   // kuyruklar asagi dogru acilir
+  tail(-6,-62,250,46,0);tail(8,70,214,46,1.7);
+  ctx.restore();
+
+  // kurdelenin saplara dusurdugu golge
+  ctx.save();ctx.globalAlpha*=0.6;ctx.filter="blur(7px)";ctx.fillStyle="rgba(0,0,0,0.75)";
+  ctx.beginPath();ctx.ellipse(4,14,62*lerp(0.3,1,g),40,0,0,7);ctx.fill();ctx.restore();
+
+  // bele sarilan bant: ortadan iki yana dogru sarilir, silindir gibi golgeli
+  const hw=50*lerp(0.12,1,easeOut(g));
+  const bandPath=()=>{ctx.beginPath();ctx.moveTo(-hw,-27);ctx.quadraticCurveTo(0,-13,hw,-27);
+    ctx.quadraticCurveTo(hw+5,0,hw,27);ctx.quadraticCurveTo(0,41,-hw,27);ctx.quadraticCurveTo(-hw-5,0,-hw,-27);ctx.closePath()};
+  const band=ctx.createLinearGradient(-50,0,50,0);
+  band.addColorStop(0,"#5e0710");band.addColorStop(0.14,"#a5121e");band.addColorStop(0.36,"#e0303a");
+  band.addColorStop(0.52,"#d0232e");band.addColorStop(0.8,"#9c0e1a");band.addColorStop(1,"#56060e");
+  bandPath();ctx.fillStyle=band;ctx.fill();
+  ctx.save();bandPath();ctx.clip();
+  const bv=ctx.createLinearGradient(0,-27,0,32);bv.addColorStop(0,"rgba(255,190,190,0.28)");bv.addColorStop(0.35,"rgba(255,190,190,0)");
+  bv.addColorStop(0.8,"rgba(40,0,6,0)");bv.addColorStop(1,"rgba(40,0,6,0.45)");
+  ctx.fillStyle=bv;ctx.fillRect(-60,-30,120,70);
+  // sarim kivrimlari
+  ctx.strokeStyle="rgba(60,3,9,0.35)";ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(-hw*0.62,-24);ctx.quadraticCurveTo(-hw*0.7,5,-hw*0.6,34);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(hw*0.66,-24);ctx.quadraticCurveTo(hw*0.74,5,hw*0.64,34);ctx.stroke();
+  ctx.restore();
+  bandPath();ctx.strokeStyle="rgba(60,3,9,.5)";ctx.lineWidth=1.8;ctx.stroke();
+
+  // fiyonk: bant sarildiktan sonra yumusakca acilir
+  const gb=smoother((g-0.3)/0.7);
+  if(gb>0.001){
+    ctx.save();const bs=lerp(0.3,1,easeOut(gb));ctx.scale(bs,bs);ctx.globalAlpha*=smooth(0,0.5,gb);
+    const loop=sg=>{
+      ctx.save();ctx.scale(sg,1);ctx.rotate(sg*0.03*Math.sin(t*0.9)*smooth(6,8,t));
+      ctx.save();ctx.shadowColor="rgba(0,0,0,0.45)";ctx.shadowBlur=14;ctx.shadowOffsetY=8;
+      const lg=ctx.createLinearGradient(0,-60,170,60);lg.addColorStop(0,"#ef4550");lg.addColorStop(0.5,"#c8182a");lg.addColorStop(1,"#860b18");
+      ctx.fillStyle=lg;ctx.beginPath();ctx.moveTo(8,-2);ctx.bezierCurveTo(40,-80,164,-88,170,-10);ctx.bezierCurveTo(172,62,50,66,8,8);ctx.closePath();ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle="rgba(70,4,10,.5)";ctx.lineWidth=2;ctx.stroke();
+      ctx.fillStyle="rgba(70,4,12,.38)";ctx.beginPath();ctx.moveTo(26,-1);ctx.bezierCurveTo(54,-46,130,-54,138,-10);ctx.bezierCurveTo(140,36,58,42,26,5);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(255,190,190,.35)";ctx.lineWidth=3.5;
+      ctx.beginPath();ctx.moveTo(40,-30);ctx.bezierCurveTo(80,-66,140,-60,156,-24);ctx.stroke();
+      ctx.restore();};
+    loop(-1);loop(1);
+    const kg=ctx.createRadialGradient(-6,-9,2,0,0,28);kg.addColorStop(0,"#f2555e");kg.addColorStop(1,"#9c0f1b");
+    ctx.fillStyle=kg;ctx.beginPath();ctx.ellipse(0,0,25,27,0,0,7);ctx.fill();ctx.strokeStyle="rgba(70,4,10,.5)";ctx.lineWidth=2;ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();ctx.globalAlpha=1;
+}
+
+/* ---------- arka plan, isik tozlari ---------- */
+const NOISE=(()=>{const c=document.createElement("canvas");c.width=c.height=256;const x=c.getContext("2d"),id=x.createImageData(256,256),r=rng(5);
+  for(let i=0;i<65536;i++){const v=r()*255;id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=v;id.data[i*4+3]=255}x.putImageData(id,0,0);return c})();
+const DUST=(()=>{const r=rng(3);return Array.from({length:TOZ_SAYISI},()=>({x:r(),y:r(),s:0.8+r()*2.0,v:5+r()*13,ph:r()*6.28,gold:r()<0.45}))})();
+
+let VT={s:1,ox:0,oy:0};
+function drawBackground(t){
+  ctx.fillStyle="#06080a";ctx.fillRect(0,0,VW,VH);
+  const bx=VT.ox+CX*VT.s, by=VT.oy+(CY+60)*VT.s, R=Math.max(VW,VH)*0.62;
+  const bloom=0.45+0.55*smooth(1.5,7.5,t);
+  const ge=ctx.createRadialGradient(bx,by+R*0.25,0,bx,by+R*0.25,R*0.95);
+  ge.addColorStop(0,"rgba(18,70,44,"+(0.55*bloom).toFixed(3)+")");ge.addColorStop(1,"rgba(18,70,44,0)");
+  ctx.fillStyle=ge;ctx.fillRect(0,0,VW,VH);
+  const gc=ctx.createRadialGradient(bx,by,0,bx,by,R*0.7);
+  gc.addColorStop(0,"rgba(150,22,34,"+(0.34*bloom).toFixed(3)+")");gc.addColorStop(1,"rgba(150,22,34,0)");
+  ctx.fillStyle=gc;ctx.fillRect(0,0,VW,VH);
+}
+function drawDust(t,front){
+  const vis=smooth(0.3,2.5,t);
+  for(let i=0;i<DUST.length;i++){
+    if((i%3===0)!==front) continue;
+    const d=DUST[i];
+    const y=((d.y - t*d.v/1900)%1+1)%1;
+    const x=d.x+Math.sin(t*0.35+d.ph)*0.012;
+    const tw=0.35+0.65*(0.5+0.5*Math.sin(t*1.3+d.ph));
+    const px=x*VW, py=y*VH, s=d.s*Math.min(VW,VH)/900*1.6;
+    const col=d.gold?"255,214,140":"255,120,120";
+    const g=ctx.createRadialGradient(px,py,0,px,py,s*4);
+    g.addColorStop(0,"rgba("+col+","+(0.55*tw*vis).toFixed(3)+")");g.addColorStop(1,"rgba("+col+",0)");
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(px,py,s*4,0,7);ctx.fill();
+    ctx.fillStyle="rgba("+col+","+(0.8*tw*vis).toFixed(3)+")";ctx.beginPath();ctx.arc(px,py,s*0.8,0,7);ctx.fill();
+  }
+}
+
+/* ---------- isim ---------- */
+function drawName(t){
+  if(!ISIM) return;
+  const g=smooth(7.6,8.8,t); if(g<=0) return;
+  const y=1792;
+  let size=74; ctx.font=size+"px Georgia, 'Times New Roman', serif";
+  while(ctx.measureText(ISIM).width>820 && size>30){size-=2;ctx.font=size+"px Georgia, 'Times New Roman', serif"}
+  ctx.save();ctx.globalAlpha=g;ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.shadowColor="rgba(255,90,90,0.35)";ctx.shadowBlur=18;
+  ctx.fillStyle="#f6f1ea";ctx.fillText(ISIM,540,y+(1-g)*14);
+  ctx.restore();
+}
+
+/* ---------- sahne ---------- */
+const BOX={x0:40,y0:300,x1:1040,y1:ISIM?1850:1720};
+function viewTransform(){
+  const bw=BOX.x1-BOX.x0,bh=BOX.y1-BOX.y0;
+  const aspect=VW/VH;
+  let s;
+  if(aspect<0.8){ s=Math.min(VW*0.92/bw, VH*0.86/bh, VW*0.94/1560); }
+  else { s=Math.min(VH*0.86/bh, VW*0.9/bw); }
+  const cx=(BOX.x0+BOX.x1)/2, cy=(BOX.y0+BOX.y1)/2;
+  return {s, ox:VW/2-cx*s, oy:VH/2-cy*s};
+}
+function drawFrame(t){
+  VT=viewTransform();
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  drawBackground(t);
+  drawDust(t,false);
+  ctx.save();ctx.translate(VT.ox,VT.oy);ctx.scale(VT.s,VT.s);
+  // hafif salinim ve nefes (tam acildiktan sonra)
+  const idle=smooth(6.5,8.5,t)*SALINIM;
+  const sway=Math.sin(t*0.7)*0.9*idle*D, breath=1+0.006*Math.sin(t*1.1)*idle;
+  ctx.translate(TIE.x,TIE.y);ctx.rotate(sway);ctx.scale(breath,breath);ctx.translate(-TIE.x,-TIE.y);
+
+  // saplar
+  drawStems(t);
+  // arka katman dallar + yapraklar
+  for(const b of BRANCHES) if(b.layer===0) drawBranch(b,t);
+  for(const b of TWIGS) if(b.layer===0) drawBranch(b,t,0.7);
+  for(const l of SPIKES) if(l.layer===0) drawLeaf(l,t);
+  for(const l of LEAVES) if(l.layer===0) drawLeaf(l,t);
+  // orta katman
+  for(const b of BRANCHES) if(b.layer===1) drawBranch(b,t);
+  for(const b of TWIGS) if(b.layer===1) drawBranch(b,t,0.7);
+  for(const l of SPIKES) if(l.layer===1) drawLeaf(l,t);
+  for(const l of LEAVES) if(l.layer===1) drawLeaf(l,t);
+  // meyveler
+  // on katman yapraklar (meyvelerin kenarlarini kismen orter)
+  for(const l of LEAVES) if(l.layer===2) drawLeaf(l,t);
+  for(const c of CLUSTERS) drawCluster(c,t);
+  for(const l of FRONT) drawLeaf(l,t);
+  drawRibbon(t);
+  drawName(t);
+  ctx.restore();
+  drawDust(t,true);
+  // vinyet
+  const vg=ctx.createRadialGradient(VW/2,VH/2,Math.min(VW,VH)*0.45,VW/2,VH/2,Math.max(VW,VH)*0.75);
+  vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(0,0,0,0.5)");
+  ctx.fillStyle=vg;ctx.fillRect(0,0,VW,VH);
+  ctx.globalAlpha=0.035;ctx.fillStyle=ctx.createPattern(NOISE,"repeat");ctx.fillRect(0,0,VW,VH);ctx.globalAlpha=1;
+  // acilis: ilk anda karanliktan yumusak belirme
+  const fin=1-smooth(0,0.35,t);
+  if(fin>0){ctx.fillStyle="rgba(6,8,10,"+fin+")";ctx.fillRect(0,0,VW,VH)}
+}
+
+/* ---------- oynatici ---------- */
+let startMs=performance.now();
+function loop(){const t=(performance.now()-startMs)/1000;drawFrame(t);requestAnimationFrame(loop)}
+function restart(){startMs=performance.now()}
+addEventListener("pointerdown",restart);
+addEventListener("dblclick",()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()});
+addEventListener("keydown",e=>{
+  if(e.code==="Space"||e.key==="r"||e.key==="R"){e.preventDefault();restart()}
+  if(e.key==="f"||e.key==="F"){if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()}
+});
+let hideT;addEventListener("mousemove",()=>{document.body.style.cursor="none";clearTimeout(hideT)});
+window.__draw=t=>{resize();drawFrame(t)};
+if(!q.has("render"))requestAnimationFrame(loop);
+</script>
+</body>
+</html>
